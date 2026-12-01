@@ -34,5 +34,5 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+"$ROOT/scripts/sign.sh" "$APP"
 echo "Built $APP"

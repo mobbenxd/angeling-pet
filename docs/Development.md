@@ -11,7 +11,8 @@
 | `scripts/fetch-assets.sh` | ดึง sprite และ emote |
 | `install.sh`, `uninstall.sh` | ติดตั้งและถอนการติดตั้ง |
 | `get.sh` | ตัวติดตั้งแบบคำสั่งเดียว (ดาวน์โหลด `Angeling.zip` จาก Release ล่าสุด) |
-| `scripts/package.sh` | สร้างไฟล์สำหรับ Release |
+| `scripts/sign.sh` | เซ็นแอป: ใช้ใบรับรอง "Angeling Pet Signing" ใน Keychain ถ้ามี ไม่มีก็เซ็นแบบ ad-hoc (`build.sh` เรียกให้เอง) |
+| `scripts/package.sh` | สร้างไฟล์สำหรับ Release (ต้องมีใบรับรองข้างบน ไม่งั้นหยุด) |
 | `docs/` | คู่มือนี้ |
 
 ## Build และรัน
@@ -100,6 +101,8 @@ gh release create v1.2.3 dist/* --title "Angeling 1.2.3" --notes "…"
 |---|---|
 | `Angeling.zip` | ชุดติดตั้งที่ `get.sh` ดาวน์โหลด: แอป universal (Apple silicon + Intel) ภาพ เสียง และสคริปต์ |
 | `spritesheet.webp`, `emote-*.gif`, `levelup.mp3`, `characters.zip`, `pets.zip` | ภาพและเสียงแยกไฟล์ สำหรับคนที่ติดตั้งจาก git clone |
+
+`package.sh` เซ็นแอปด้วยใบรับรอง self-signed ชื่อ **Angeling Pet Signing** จาก login keychain ของเครื่องที่ออก Release macOS จำสิทธิ์ปฏิทินจาก bundle id คู่กับใบรับรองนี้ ผู้ใช้จึงไม่ต้องอนุญาตใหม่หลังอัปเดต ถ้าเครื่องไม่มีใบรับรอง `package.sh` จะหยุด (ตั้ง `ANGELING_SIGN_ID=-` เพื่อเซ็นแบบ ad-hoc ทั้งที่รู้ว่าทุกคนจะโดนถามสิทธิ์ใหม่) เก็บสำเนา `.p12` ของใบรับรองไว้ให้ดี ถ้า private key หาย Release ถัดไปจะทำให้ทุกคนต้องอนุญาตปฏิทินใหม่หนึ่งครั้ง
 
 `package.sh` ต้องมี `assets/characters/` และ `assets/pets/` ก่อน ถ้ายังไม่มีให้สร้างจากไฟล์ต้นฉบับ:
 

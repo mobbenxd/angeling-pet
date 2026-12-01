@@ -21,7 +21,7 @@ done
 cp -R "$DIST/stage/arm64/Angeling.app" "$STAGE/Angeling.app"
 lipo -create "$DIST/stage/arm64/Angeling.app/Contents/MacOS/Angeling" "$DIST/stage/x86_64/Angeling.app/Contents/MacOS/Angeling" \
      -output "$STAGE/Angeling.app/Contents/MacOS/Angeling"
-codesign --force --sign - "$STAGE/Angeling.app" >/dev/null 2>&1
+"$ROOT/scripts/sign.sh" "$STAGE/Angeling.app" --require-cert
 
 mkdir -p "$STAGE/scripts" "$STAGE/hooks"
 cp -R "$ROOT/assets" "$STAGE/assets"
