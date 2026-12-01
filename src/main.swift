@@ -1793,12 +1793,12 @@ enum LimitProvider: String, CaseIterable {
         }
     }
 
-    /// The limits and, where known, when they were saved (only Claude's sources keep that so far).
+    /// The limits and, where known, when they were saved (Codex's sources don't keep that so far).
     func read() -> (state: LimitState, asOf: Date?) {
         switch self {
         case .claude: return UsageLimits.current()
         case .codex: return (CodexLimits.read(), nil)
-        case .agy: return (AgyLimits.read(), nil)
+        case .agy: return AgyLimits.read()
         }
     }
     /// Off the main thread: may read the Keychain.
@@ -1937,14 +1937,25 @@ enum AgyLimits {
     static let apiFile = baseDir.appendingPathComponent("limits-agy.json")
     static let tokenFile = home.appendingPathComponent(".gemini/antigravity-cli/antigravity-oauth-token")
 
-    static func read() -> LimitState {
-        if let fake = ProcessInfo.processInfo.environment[LimitProvider.agy.fakeKey] { return UsageLimits.fake(fake) }
-        if let s = UsageLimits.windows(apiFile) { return s }
-        return FileManager.default.fileExists(atPath: apiFile.path) ? .noData : .waiting
+    /// The limits and when they were saved, so numbers that stopped updating (AGY not run, its API changed) show their age.
+    static func read() -> (state: LimitState, asOf: Date?) {
+        if let fake = ProcessInfo.processInfo.environment[LimitProvider.agy.fakeKey] { return (UsageLimits.fake(fake), UsageLimits.fakeAsOf()) }
+        if let s = UsageLimits.windows(apiFile) { return (s, UsageLimits.modified(apiFile)) }
+        return (FileManager.default.fileExists(atPath: apiFile.path) ? .noData : .waiting, nil)
     }
 
+    /// AGY itself talks to the "daily" host, which is where its usage is counted. The other host answers 200 too, but
+    /// with per-model buckets that have no windows and don't count what AGY used, so it is only a fallback.
+    static let hosts = ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"]
+
     static func fetch(_ done: @escaping (Bool) -> Void) {
-        guard let token = loginToken(), let url = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary") else { return done(true) }
+        guard let token = loginToken() else { return done(true) }
+        fetch(token, hosts[...], done)
+    }
+
+    /// Asks each host in turn until one answers with windows that can be saved.
+    private static func fetch(_ token: String, _ hosts: ArraySlice<String>, _ done: @escaping (Bool) -> Void) {
+        guard let host = hosts.first, let url = URL(string: "https://\(host)/v1internal:retrieveUserQuotaSummary") else { return done(true) }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.httpBody = Data("{}".utf8)
@@ -1953,18 +1964,19 @@ enum AgyLimits {
         req.setValue("antigravity", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401 { cachedToken = nil }
-            if status == 200, let data { save(data) }
-            done(status != 429)
+            if status == 401 { cachedToken = nil; return done(true) }
+            if status == 429 { return done(false) }
+            if status == 200, let data, save(data) { return done(true) }
+            fetch(token, hosts.dropFirst(), done)
         }.resume()
     }
 
     /// {"groups": [{"displayName": "Claude and GPT models", "buckets": [{"window": "weekly", "remainingFraction": 0.8,
     /// "resetTime": "2026-11-10T09:42:52Z"}, {"window": "5h", …}]}]}. Each group of models has its own windows; the
-    /// most used one counts. A remainingFraction of 0 is left out of the JSON.
-    private static func save(_ data: Data) {
+    /// most used one counts. A remainingFraction of 0 is left out of the JSON. False when it has no windows.
+    private static func save(_ data: Data) -> Bool {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let groups = root["groups"] as? [[String: Any]] else { return }
+              let groups = root["groups"] as? [[String: Any]] else { return false }
         var rl: [String: Any] = [:]
         for bucket in groups.flatMap({ $0["buckets"] as? [[String: Any]] ?? [] }) {
             guard let key = ["5h": "five_hour", "weekly": "seven_day"][bucket["window"] as? String ?? ""] else { continue }
@@ -1976,6 +1988,7 @@ enum AgyLimits {
             rl[key] = win
         }
         UsageLimits.write(rl, to: apiFile)
+        return !rl.isEmpty
     }
 
     private static var cachedToken: (token: String, expires: Date)?
