@@ -1,0 +1,30 @@
+docs/Development.md
+  s_921e3c83f6402f::t_5502d9b5de1a0d 40
+docs/Usage-Limits.md
+  s_921e3c83f6402f::t_9bd878a912790e 104
+  s_921e3c83f6402f::t_e68b0983447175 106-107
+README.md
+  s_921e3c83f6402f::t_79bc0b01e2d759 155
+  s_921e3c83f6402f::t_a4242bd11afbdf 156
+src/main.swift
+  s_921e3c83f6402f::t_6fb8e839471b32 1940-1944
+  s_921e3c83f6402f::t_5e68da230bf763 1991
+  s_921e3c83f6402f::t_4dcc276ed8856d 1796,1801
+  s_921e3c83f6402f::t_f66906841765bd 1947-1950,1952-1958,1967-1970,1976-1977,1979
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "30551327bc4cf3106068da507d7fcfbda3117009",
+  "prompts": {},
+  "sessions": {
+    "s_921e3c83f6402f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fcdb9669-c9c0-4684-89a1-5f1a6d2780ff",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
