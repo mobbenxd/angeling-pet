@@ -14,9 +14,11 @@
 //   Discord row        unread DMs + @mentions (Dock badge count); click opens Discord
 //   ⌥⌘R                set a reminder (also added to Calendar); Angeling chimes at the time
 //   update row         a newer GitHub release exists; click to install it
+//   quiet mode         no sounds and no bubble during a call, a Calendar meeting or screen mirroring (off until turned on)
 //   limit row / label  Claude's, Codex's and AGY's weekly and 5-hour usage: the bubble's top rows, labels under the pet, or both
 import AppKit
 import Carbon.HIToolbox
+import CoreAudio
 import EventKit
 import SwiftUI
 
@@ -1334,6 +1336,78 @@ enum BreakWatch {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     }
     static let dayStamp: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f }()
+}
+
+// MARK: - Quiet mode (no sounds and no bubble while you are in a call, a meeting or mirroring the screen)
+//   A call is "some app has the microphone open", asked of CoreAudio; that needs no permission and
+//   hears nothing. Mirroring is a display in a mirror set. Meetings come from the Meetings section.
+
+enum QuietWatch {
+    private static func address(_ sel: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+    private static func objects(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+        var a = address(sel, scope)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(obj, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var out = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &out) == noErr else { return [] }
+        return out
+    }
+    private static func flag(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> Bool {
+        var a = address(sel, kAudioObjectPropertyScopeGlobal)
+        var v: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &v) == noErr && v != 0
+    }
+    private static func string(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String? {
+        var a = address(sel, kAudioObjectPropertyScopeGlobal)
+        var v: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &v) == noErr else { return nil }
+        return v?.takeRetainedValue() as String?
+    }
+    private static func code(_ s: String) -> AudioObjectPropertySelector { s.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+    /// Siri and dictation listen without it being a call.
+    private static let notCalls = ["corespeech", "siri", "assistant", "dictation", "speechrecognition"]
+
+    /// The bundle id of an app recording from a microphone, "" when one is but its name is unknown, nil when none is.
+    static func micUser() -> String? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        // macOS 14 lists audio per process ('prs#', 'piri' = is running input, 'pbid' = bundle id);
+        // spelled as codes because the SDK constants are unavailable to a macOS 13 target.
+        let processes = objects(system, code("prs#"))
+        if !processes.isEmpty {
+            let own = Bundle.main.bundleIdentifier ?? ""
+            for p in processes where flag(p, code("piri")) {
+                let id = string(p, code("pbid")) ?? ""
+                if id == own || notCalls.contains(where: { id.lowercased().contains($0) }) { continue }
+                return id
+            }
+            return nil
+        }
+        // macOS 13: a running input-only device (one with outputs too also runs while it plays sound).
+        for dev in objects(system, kAudioHardwarePropertyDevices) where flag(dev, kAudioDevicePropertyDeviceIsRunningSomewhere) {
+            if !objects(dev, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).isEmpty
+                && objects(dev, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput).isEmpty { return "" }
+        }
+        return nil
+    }
+
+    /// The running app a bundle id belongs to: "com.hnc.Discord.helper.Renderer" is Discord.
+    static func appName(_ id: String) -> String? {
+        guard !id.isEmpty else { return nil }
+        return NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            .first { app in app.bundleIdentifier.map { id == $0 || id.hasPrefix($0 + ".") } ?? false }?.localizedName
+    }
+
+    /// Whether a display mirrors another (a projector, AirPlay mirroring).
+    static func mirroring() -> Bool {
+        var n: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &n) == .success, n > 0 else { return false }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(n))
+        guard CGGetOnlineDisplayList(n, &ids, &n) == .success else { return false }
+        return ids.prefix(Int(n)).contains { CGDisplayIsInMirrorSet($0) != 0 }
+    }
 }
 
 // MARK: - Usage limits (Claude's, Codex's and AGY's 5-hour and weekly rate limits)
@@ -2719,6 +2793,12 @@ final class PetController: NSObject, NSMenuDelegate {
     var lastWater = Date().timeIntervalSince1970
     var waterDue = false
     var lastBreakTick = Date().timeIntervalSince1970
+    var quiet = false               // quiet mode is on right now
+    var quietManual = false         // turned on from the menu; stays until turned off there
+    var quietSkipped = false        // automatic quiet turned off by hand; lasts until its cause ends
+    var callApp: String?            // bundle id of the app using the microphone ("" = unknown app)
+    var callSeen: String?           // the last poll's answer; a call counts once two polls agree
+    var mirroring = false
     lazy var reminderForm: ReminderForm = {
         let f = ReminderForm(store: reminders)
         f.onSaved = { [weak self] in self?.setOverride("waving", for: 1.2); self?.showEmote("heh", for: 2.5); self?.refresh() }
@@ -2818,6 +2898,12 @@ final class PetController: NSObject, NSMenuDelegate {
     var waterEvery: Int { d.object(forKey: "waterEvery") as? Int ?? 60 }
     /// Glasses clicked off today.
     var waterToday: Int { d.string(forKey: "waterDay") == BreakWatch.dayStamp.string(from: Date()) ? d.integer(forKey: "waterCount") : 0 }
+    /// Quiet mode by itself (off until turned on), what sets it off, and whether it tucks the whole pet away.
+    var quietAuto: Bool { d.bool(forKey: "quietAuto") }
+    var quietOnCall: Bool { flag("quietOnCall") }
+    var quietOnMeeting: Bool { flag("quietOnMeeting") }
+    var quietOnMirror: Bool { flag("quietOnMirror") }
+    var quietHidesPet: Bool { d.bool(forKey: "quietHidesPet") }
     /// Minutes before an event's start that its row appears.
     var meetingLead: Int { d.object(forKey: "meetingLead") as? Int ?? 15 }
 
@@ -2938,7 +3024,7 @@ final class PetController: NSObject, NSMenuDelegate {
         refresh()
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
         pollLine()
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.pollLine(); self?.pollLimits() }
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.pollLine(); self?.pollLimits(); self?.pollQuiet() }
         reminders.syncWithCalendar()
         reloadMeetings()
         noteVersionChange()
@@ -3213,7 +3299,7 @@ final class PetController: NSObject, NSMenuDelegate {
     func checkReminders(_ now: Double) {
         for r in reminders.items where r.alertAt <= now && r.firedAt == nil {
             reminders.update(r.id) { $0.firedAt = now }
-            if petHidden { petHidden = false; panel.orderFrontRegardless() }
+            popOut()
             setOverride("jumping", for: 1.2)
             showEmote("omg", for: 4)
             chime(3)
@@ -3223,7 +3309,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     func chime(_ times: Int) {
         lastChime = Date().timeIntervalSince1970
-        guard reminderSound != "off", ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] == nil else { return }
+        guard reminderSound != "off", !quiet, ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] == nil else { return }
         let gap = max(1.3, (alarmSound(reminderSound)?.duration ?? 1) + 0.4)
         for i in 0..<times {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * gap) { [weak self] in
@@ -3301,7 +3387,7 @@ final class PetController: NSObject, NSMenuDelegate {
         for m in dueMeetings(now, soonOnly: true) where !meetingAlerted.contains(m.id) {
             meetingAlerted.insert(m.id)
             guard now < m.start + 60 else { continue }  // already under way when Angeling opened
-            if petHidden { petHidden = false; panel.orderFrontRegardless() }
+            popOut()
             setOverride("jumping", for: 1.2)
             showEmote("omg", for: 4)
             chime(1)
@@ -3394,7 +3480,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     /// Follows the idle time: a pause of `breakLength` minutes (or the Mac asleep that long) starts
     /// a new stretch of work; `breakEvery` minutes without one brings the nudge. Nothing nudges
-    /// during a meeting; it waits for the meeting to end.
+    /// during a meeting or in quiet mode; it waits for that to end.
     func checkBreaks(_ now: Double) {
         let env = ProcessInfo.processInfo.environment
         // Debug: ANGELING_BREAK=55 shows the break row after 55 minutes of work, ANGELING_WATER=1 the water row.
@@ -3407,21 +3493,21 @@ final class PetController: NSObject, NSMenuDelegate {
         if rested || !breakReminders {
             workStart = now
             breakDue = false
-        } else if !breakDue && now - workStart >= Double(breakEvery * 60) && now >= breakSnoozedUntil && !inMeeting(now) {
+        } else if !breakDue && now - workStart >= Double(breakEvery * 60) && now >= breakSnoozedUntil && !inMeeting(now) && !quiet {
             breakDue = true
             nudge(emote: "swt", sound: true)
         }
         if !waterReminders {
             lastWater = now
             waterDue = false
-        } else if !waterDue && now - lastWater >= Double(waterEvery * 60) && idle < 60 && !inMeeting(now) {
+        } else if !waterDue && now - lastWater >= Double(waterEvery * 60) && idle < 60 && !inMeeting(now) && !quiet {
             waterDue = true
             nudge(emote: "slur", sound: false)
         }
     }
 
     func nudge(emote: String, sound: Bool) {
-        if petHidden { petHidden = false; panel.orderFrontRegardless() }
+        popOut()
         setOverride("waving", for: 1.5)
         showEmote(emote, for: 4)
         if sound { chime(1) }
@@ -3506,6 +3592,76 @@ final class PetController: NSObject, NSMenuDelegate {
 
     func breakSignature() -> String {
         (breakDue ? "B\(workedMinutes(Date().timeIntervalSince1970))\(breakLength)" : "") + (waterDue ? "W\(waterToday)" : "")
+    }
+
+    // MARK: quiet mode
+
+    /// Asks CoreAudio and the displays (every 3 s, off the main thread); a call counts once two polls agree.
+    func pollQuiet() {
+        guard !Self.snapshotRun, quietAuto else { (callApp, callSeen, mirroring) = (nil, nil, false); return }
+        let (wantCall, wantMirror) = (quietOnCall, quietOnMirror)
+        DispatchQueue.global(qos: .utility).async {
+            let mic = wantCall ? QuietWatch.micUser() : nil
+            let mirror = wantMirror && QuietWatch.mirroring()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let call = mic != nil && self.callSeen != nil ? mic : nil
+                self.callSeen = mic
+                guard call != self.callApp || mirror != self.mirroring else { return }
+                (self.callApp, self.mirroring) = (call, mirror)
+                self.refresh()
+            }
+        }
+    }
+
+    /// Why automatic quiet applies now, as shown in the menu; nil when nothing sets it off.
+    func quietCause(_ now: Double) -> String? {
+        // Debug: ANGELING_QUIET=call|meeting|mirror|manual puts a snapshot in quiet mode.
+        if let fake = ProcessInfo.processInfo.environment["ANGELING_QUIET"] {
+            return ["call": "กำลังคุยสาย", "meeting": "อยู่ในนัด", "mirror": "กำลัง mirror จอ"][fake] ?? "เปิดเอง"
+        }
+        guard quietAuto else { return nil }
+        if quietOnCall, let id = callApp { return "กำลังคุยสาย" + (QuietWatch.appName(id).map { " \($0)" } ?? "") }
+        if quietOnMirror && mirroring { return "กำลัง mirror จอ" }
+        if quietOnMeeting && inMeeting(now) { return "อยู่ในนัด" }
+        return nil
+    }
+    func quietLabel(_ now: Double) -> String { quietManual ? "เปิดเอง" : quietCause(now) ?? "" }
+
+    /// Turns quiet mode on and off as its causes come and go. Going quiet hides the bubble (and the
+    /// pet, when set so); coming back shows them again and calls once for whatever is still waiting.
+    func updateQuiet(_ now: Double) {
+        let cause = quietCause(now)
+        if cause == nil { quietSkipped = false }
+        let q = quietManual || (cause != nil && !quietSkipped)
+        guard q != quiet else { return }
+        quiet = q
+        lastRowsSig = ""
+        if q {
+            if quietHidesPet { panel.orderOut(nil) }
+        } else {
+            if !petHidden { panel.orderFrontRegardless() }
+            let waiting = sessions.contains { $0.1 == "waiting" }
+            guard didFirstRefresh, waiting || !ringing(now).isEmpty else { return }
+            if waiting ? popWhenWaiting : true { popOut() }
+            setOverride("waving", for: 1.5)
+            if !ringing(now).isEmpty { chime(1) }
+            else if waitSound && !Self.snapshotRun { alarmSound("Funk")?.play() }
+        }
+    }
+
+    /// The menu's switch: off when quiet (an automatic one stays off until its cause ends), else on by hand.
+    @objc func toggleQuiet() {
+        if quiet { quietManual = false; quietSkipped = true } else { quietManual = true; quietSkipped = false }
+        refresh()
+    }
+    func setQuietAuto(_ on: Bool) { d.set(on, forKey: "quietAuto"); callSeen = nil; pollQuiet(); refresh() }
+
+    /// A tucked-away Angeling comes back out, except in quiet mode.
+    func popOut() {
+        guard petHidden, !quiet else { return }
+        petHidden = false
+        panel.orderFrontRegardless()
     }
 
     // MARK: themed row text
@@ -3755,6 +3911,7 @@ final class PetController: NSObject, NSMenuDelegate {
         }
         if breakReminders { item("☕ พักแล้ว (ทำงานมา \(workedMinutes(now)) จาก \(breakEvery) นาที)", #selector(breakDone)) }
         m.addItem(.separator())
+        item(quiet ? "🤫 โหมดเงียบ (\(quietLabel(now))) — คลิกเพื่อปิด" : "🤫 โหมดเงียบ", #selector(toggleQuiet), on: quiet)
         if !forStatusBar { item("ซ่อน Angeling (⌥⌘A)", #selector(togglePet)) }
         item("ล้าง session ที่เสร็จแล้ว", #selector(clearDone))
         m.addItem(.separator())
@@ -3795,6 +3952,8 @@ final class PetController: NSObject, NSMenuDelegate {
     // The eye button is the bubble's only show / hide control, so showing it again brings back the full list.
     @objc func toggleActivity() { activityHidden.toggle(); expanded = !activityHidden; d.set(expanded, forKey: "expanded"); refresh() }
     @objc func togglePet() {
+        // Tucked away by quiet mode rather than by hand: asking for Angeling back ends the quiet.
+        if quiet && quietHidesPet && !petHidden { toggleQuiet(); return }
         petHidden.toggle()
         if petHidden { panel.orderOut(nil) } else { panel.orderFrontRegardless(); setOverride("waving", for: 1.2) }
         refresh()
@@ -3845,6 +4004,7 @@ final class PetController: NSObject, NSMenuDelegate {
     func refresh() {
         applyTheme()
         let now = Date().timeIntervalSince1970
+        updateQuiet(now)
         let previouslyWaiting = Set(sessions.filter { $0.1 == "waiting" }.compactMap { $0.0.session })
         sessions = loadSessions().map { ($0, effective($0, now: now)) }
             .sorted { a, b in
@@ -3852,7 +4012,8 @@ final class PetController: NSObject, NSMenuDelegate {
             }
         // Forget answers once the hook has picked them up and removed its request.
         answeredPermits = answeredPermits.filter { FileManager.default.fileExists(atPath: permitDir.appendingPathComponent("\($0).json").path) }
-        permits = permitButtons ? loadPermits().filter { !answeredPermits.contains($0.id) && (permitQuestions || $0.questions == nil) } : []
+        // Quiet mode leaves permission prompts to Claude Code: no rows here, so no hotkeys either.
+        permits = permitButtons && !quiet ? loadPermits().filter { !answeredPermits.contains($0.id) && (permitQuestions || $0.questions == nil) } : []
         questionPicks = questionPicks.filter { id, _ in permits.contains { $0.id == id } }
         questionStep = questionStep.filter { id, _ in permits.contains { $0.id == id } }
         // Debug: ANGELING_PERMIT_STEP=n shows question n (count = summary), earlier ones answered with their first choice.
@@ -3871,11 +4032,8 @@ final class PetController: NSObject, NSMenuDelegate {
 
         // A tucked-away Angeling pops back out when a session starts waiting on you.
         let newlyWaiting = live.contains { $0.1 == "waiting" && !previouslyWaiting.contains($0.0.session ?? "") }
-        if petHidden && popWhenWaiting && newlyWaiting && didFirstRefresh {
-            petHidden = false
-            panel.orderFrontRegardless()
-        }
-        if newlyWaiting && didFirstRefresh && waitSound && ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] == nil {
+        if popWhenWaiting && newlyWaiting && didFirstRefresh { popOut() }
+        if newlyWaiting && didFirstRefresh && waitSound && !quiet && ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] == nil {
             alarmSound("Funk")?.play()
         }
 
@@ -3975,10 +4133,10 @@ final class PetController: NSObject, NSMenuDelegate {
         // A hidden bubble still shows ringing reminders and, unless turned off, sessions that need you.
         let waiting = live.filter { $0.1 == "waiting" }
         let urgent = popWhenWaiting ? waiting : []
-        let sig = activityHidden ? "hidden|" + reminderSignature() + "|" + meetingSignature(soonOnly: true) + breakSignature() + "|" + rowsSignature(urgent) : rowsSignature(live)
+        let sig = quiet ? "quiet" : activityHidden ? "hidden|" + reminderSignature() + "|" + meetingSignature(soonOnly: true) + breakSignature() + "|" + rowsSignature(urgent) : rowsSignature(live)
         if sig != lastRowsSig {
             lastRowsSig = sig
-            let rows = activityHidden ? reminderRows(width: winWidth - bubble.pad * 2, ringingOnly: true)
+            let rows = quiet ? [] : activityHidden ? reminderRows(width: winWidth - bubble.pad * 2, ringingOnly: true)
                                         + meetingRows(width: winWidth - bubble.pad * 2, soonOnly: true) + breakRows(width: winWidth - bubble.pad * 2)
                                         + makeRows(urgent, urgentOnly: true)
                                       : makeRows(live)
@@ -3989,10 +4147,11 @@ final class PetController: NSObject, NSMenuDelegate {
         // "!" whenever a session needs you; otherwise the active count while the bubble is hidden.
         let active = live.filter { ["failed", "running", "review"].contains($0.1) }.count
         badge.label = waiting.isEmpty ? nil : "!"
-        badge.count = !waiting.isEmpty ? waiting.count : activityHidden ? active : 0
+        badge.count = !waiting.isEmpty ? waiting.count : activityHidden || quiet ? active : 0
         // Menu bar: the same number as the badge, shown even while the bubble is open.
         let count = waiting.isEmpty ? active : waiting.count
-        statusItem.button?.title = count > 0 ? " \(count)" : ""
+        statusItem.button?.title = (quiet ? " 🤫" : "") + (count > 0 ? " \(count)" : "")
+        pet.toolTip = quiet ? "โหมดเงียบ (\(quietLabel(Date().timeIntervalSince1970))) · คลิกขวาเพื่อปิด" : nil
 
         // The limits sit on the bubble's top row; when that row isn't showing, a small bar under the pet does.
         // With more than one provider on, each gets its own bar, Claude on top, and its name on the label.
@@ -4095,9 +4254,9 @@ final class PetController: NSObject, NSMenuDelegate {
         }
         badge.frame = NSRect(x: pet.frame.maxX - 16, y: pet.frame.maxY - 22, width: 18, height: 18)
         // Collapsed lists leave LINE and Discord out, so their counts go on the pet.
-        lineBadge.count = (activityHidden || !expanded) && showLine ? lineUnread : 0
+        lineBadge.count = (activityHidden || !expanded) && showLine && !quiet ? lineUnread : 0
         lineBadge.frame = NSRect(x: pet.frame.minX - lineBadge.width + 16, y: pet.frame.maxY - 22, width: lineBadge.width, height: 18)
-        discordBadge.count = (activityHidden || !expanded) && showDiscord ? discordUnread : 0
+        discordBadge.count = (activityHidden || !expanded) && showDiscord && !quiet ? discordUnread : 0
         let discordY = lineBadge.count > 0 ? pet.frame.maxY - 42 : pet.frame.maxY - 22  // stacks under LINE's
         discordBadge.frame = NSRect(x: pet.frame.minX - discordBadge.width + 16, y: discordY, width: discordBadge.width, height: 18)
         toggle.frame = NSRect(x: pet.frame.minX - 32, y: petBase + 22, width: 28, height: 22)
@@ -4790,6 +4949,20 @@ struct SettingsPane: View {
                 Toggle("แจ้งเตือน Discord", isOn: m.bind({ c.showDiscord }, { if $0 != c.showDiscord { c.toggleDiscord() } }))
             } footer: {
                 Text("แสดงแค่จำนวนที่ยังไม่อ่าน จาก badge บน Dock").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("เงียบเองเมื่อไม่ควรรบกวน", isOn: m.bind({ c.quietAuto }, { c.setQuietAuto($0) }))
+                if c.quietAuto {
+                    Toggle("ระหว่างคุยสาย (มีแอปใช้ไมค์)", isOn: m.flag("quietOnCall"))
+                    Toggle("ระหว่างนัดในปฏิทิน", isOn: m.flag("quietOnMeeting")).disabled(!c.showMeetings)
+                    Toggle("ตอน mirror จอ", isOn: m.flag("quietOnMirror"))
+                    Toggle("ซ่อน Angeling ทั้งตัวด้วย", isOn: m.flag("quietHidesPet"))
+                }
+            } header: {
+                Text("โหมดเงียบ")
+            } footer: {
+                Text("ระหว่างโหมดเงียบ: ไม่มีเสียง ไม่โผล่ออกมา และซ่อนบับเบิลกับเลข LINE / Discord เหลือแค่ตัว Angeling กับ badge พอจบแล้วจะเรียกหนึ่งครั้งถ้ามีอะไรค้าง เปิดปิดเองได้จากเมนู 🤫 โหมดเงียบ")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Toggle("แสดงนัดถัดไปจากปฏิทิน", isOn: m.bind({ c.showMeetings }, { if $0 != c.showMeetings { c.toggleMeetings() } }))

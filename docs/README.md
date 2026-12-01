@@ -36,6 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/mobbenxd/angeling-pet/main/get.sh |
 | [ตั้งเตือน](Reminders.md) | อยากให้ Angeling เตือนนัดหรืองาน พร้อมบันทึกลงปฏิทิน |
 | [นัดถัดไปจากปฏิทิน](Meetings.md) | อยากเห็นนัดที่ใกล้ถึงเวลา และเข้าประชุมออนไลน์ในคลิกเดียว |
 | [เตือนให้พักและดื่มน้ำ](Breaks.md) | อยากให้ Angeling ชวนพักเมื่อทำงานนาน และเตือนดื่มน้ำ |
+| [โหมดเงียบ](Quiet-Mode.md) | อยากให้ Angeling เงียบและเก็บบับเบิลเองระหว่างคุยสาย ประชุม หรือ mirror จอ |
 | [แจ้งเตือน Discord](Discord-Notifications.md) | อยากรู้ว่ามี DM ใน Discord ที่ยังไม่อ่านกี่ข้อความ |
 | [แจ้งเตือน LINE](LINE-Notifications.md) | อยากให้แสดงข้อความ LINE ที่ยังไม่อ่าน |
 | [Limit การใช้งาน Claude, Codex และ AGY](Usage-Limits.md) | อยากรู้ว่าใช้ limit สัปดาห์และ 5 ชั่วโมงไปเท่าไร |

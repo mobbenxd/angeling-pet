@@ -61,6 +61,7 @@ ANGELING_SNAPSHOT=/tmp/a.png ~/Applications/Angeling.app/Contents/MacOS/Angeling
 | `ANGELING_MEETINGS="ประชุมทีม\|8\|https://meet.google.com/abc;Standup\|-3\|"` | จำลองนัดในปฏิทิน: `ชื่อ\|อีกกี่นาที\|ลิงก์` คั่นแต่ละนัดด้วย `;` (snapshot จะไม่อ่านปฏิทินจริง) |
 | `ANGELING_TEAMS_GUIDE=1` | เปิดไกด์ "นัด MS Teams / Outlook ไม่ขึ้น?" ในหน้าตั้งค่าหมวด `alerts` ไว้ |
 | `ANGELING_SETTINGS_HEIGHT=900` | ทำให้หน้าต่างตั้งค่าสูงเท่านี้ เพื่อจับภาพส่วนที่ต้องเลื่อนลงไปดู |
+| `ANGELING_QUIET=call` | ทำเหมือนอยู่ในโหมดเงียบ (`call`, `meeting`, `mirror` หรือ `manual` สำหรับเปิดเอง) |
 | `ANGELING_BREAK=55` | แสดงแถวเตือนให้พัก เหมือนทำงานมา 55 นาที |
 | `ANGELING_WATER=1` | แสดงแถวเตือนให้ดื่มน้ำ |
 | `ANGELING_FORM=1` | จับภาพหน้าต่างตั้งเตือนแทนตัว Angeling (ใส่ข้อความแทน `1` เพื่อใช้เป็นสิ่งที่พิมพ์ในช่อง เช่น `ANGELING_FORM="พรุ่งนี้ 10 โมง ส่งรายงาน"`) |
