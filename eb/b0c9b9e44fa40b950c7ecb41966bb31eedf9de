@@ -1,0 +1,34 @@
+src/main.swift
+  s_429b4d9c4884bd::t_89649c1061f3b8 17,21,1341-1412,2796-2801,2901-2906,3027,3302,3312,3390,3483,3496,3503,3510,3597-3666,3914,3955-3956,4007,4015-4016,4035-4036,4136,4139,4150,4153-4154,4257,4259,4953-4966
+docs/Breaks.md
+  s_429b4d9c4884bd::t_3a83b14c932f94 46
+docs/README.md
+  s_429b4d9c4884bd::t_3a83b14c932f94 39
+CLAUDE.md
+  s_429b4d9c4884bd::t_3a83b14c932f94 3,9,39
+docs/Development.md
+  s_429b4d9c4884bd::t_3a83b14c932f94 64
+docs/Quiet-Mode.md
+  s_429b4d9c4884bd::t_3a83b14c932f94 1-53
+docs/Usage.md
+  s_429b4d9c4884bd::t_8786c8528c60f6 63
+  s_429b4d9c4884bd::t_3a83b14c932f94 78
+README.md
+  s_429b4d9c4884bd::t_3a83b14c932f94 48,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ebb0c9b9e44fa40b950c7ecb41966bb31eedf9de",
+  "prompts": {},
+  "sessions": {
+    "s_429b4d9c4884bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d2fc2373-7ea6-45bd-946d-048dac35bdf4",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
