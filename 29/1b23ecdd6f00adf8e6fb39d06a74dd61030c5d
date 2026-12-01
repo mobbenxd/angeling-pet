@@ -1,0 +1,31 @@
+scripts/package.sh
+  s_31071e686d2985::t_b27c968c977f7b 24
+scripts/build.sh
+  s_31071e686d2985::t_b27c968c977f7b 37
+scripts/sign.sh
+  s_31071e686d2985::t_b27c968c977f7b 1-29
+docs/Reminders.md
+  s_31071e686d2985::t_e5ff43457a8573 90
+CLAUDE.md
+  s_31071e686d2985::t_26f0693da48c3e 15
+  s_31071e686d2985::t_42e8bda689e968 64
+docs/Development.md
+  s_31071e686d2985::t_c14ae4893ae2b9 14-15
+  s_31071e686d2985::t_525b92c134b2ca 105-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "291b23ecdd6f00adf8e6fb39d06a74dd61030c5d",
+  "prompts": {},
+  "sessions": {
+    "s_31071e686d2985": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e96de58-2a24-48a0-a7e5-1ff4b8b77e17",
+        "model": "unknown"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
