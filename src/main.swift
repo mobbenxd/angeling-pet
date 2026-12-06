@@ -2065,12 +2065,23 @@ enum AgyLimits {
         return !rl.isEmpty
     }
 
-    private static var cachedToken: (token: String, expires: Date)?
+    private static var cachedToken: (token: String, expires: Date, stamp: String)?
+
+    /// Changes whenever AGY saves a login, so logging in again or into another account drops the cached token at
+    /// once instead of reading the old account for up to an hour: the Keychain item's modification date (its
+    /// attributes only, not the secret) and the token file's.
+    private static func loginStamp() -> String {
+        let item = Focus.output("/usr/bin/security", ["find-generic-password", "-s", "gemini", "-a", "antigravity"], timeout: 20)?
+            .split(separator: "\n").first { $0.contains("\"mdat\"") }.map(String.init) ?? ""
+        let file = (try? FileManager.default.attributesOfItem(atPath: tokenFile.path))?[.modificationDate] as? Date
+        return item + "|" + (file.map { "\($0.timeIntervalSince1970)" } ?? "")
+    }
 
     /// {"token": {"access_token": "…", "expiry": "2026-11-03T17:36:17.84+07:00", …}}, which go-keyring stores as
     /// "go-keyring-base64:…". An expired token is skipped: AGY renews it the next time it runs.
     static func loginToken() -> String? {
-        if let c = cachedToken, c.expires > Date() { return c.token }
+        let stamp = loginStamp()
+        if let c = cachedToken, c.expires > Date(), c.stamp == stamp { return c.token }
         cachedToken = nil
         var stored = Focus.output("/usr/bin/security", ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"], timeout: 20)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2082,7 +2093,7 @@ enum AgyLimits {
                   let t = root["token"] as? [String: Any], let token = t["access_token"] as? String else { continue }
             let expires = (t["expiry"] as? String).flatMap(UsageLimits.isoDate) ?? .distantFuture
             guard expires > Date() else { continue }
-            cachedToken = (token, expires)
+            cachedToken = (token, expires, stamp)
             return token
         }
         return nil

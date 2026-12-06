@@ -103,7 +103,7 @@ Codex ไม่ต้องตั้งค่าอะไร Angeling อ่า�
 
 ทุก 5 นาที Angeling ถาม quota API ที่ `agy` ใช้เอง (`daily-cloudcode-pa.googleapis.com` ถ้าที่นั่นไม่มีตัวเลขจึงลอง `cloudcode-pa.googleapis.com`) แล้วเก็บใน `limits-agy.json` ตัวเลขเป็นของกลุ่มโมเดลที่ใช้ไปมากที่สุด (เช่น "Gemini Models" หรือ "Claude and GPT models")
 
-- token อ่านจาก Keychain (service `gemini`, account `antigravity`) ที่ `agy` เก็บไว้ ผ่าน `/usr/bin/security` แค่อ่าน ไม่ต่ออายุให้ token ของ `agy` อยู่ได้ราว 1 ชั่วโมง ถ้าไม่ได้เปิด `agy` นานกว่านั้น ตัวเลขจะค้างค่าล่าสุดไว้จนกว่าจะเปิด `agy` อีกครั้ง และเมื่อเก่ากว่า 30 นาทีจะบอกเวลาของข้อมูลต่อท้ายเหมือนของ Claude
+- token อ่านจาก Keychain (service `gemini`, account `antigravity`) ที่ `agy` เก็บไว้ ผ่าน `/usr/bin/security` แค่อ่าน ไม่ต่ออายุให้ ถ้า login ใหม่หรือสลับบัญชีใน `agy` รอบถัดไปจะใช้บัญชีใหม่ทันที token ของ `agy` อยู่ได้ราว 1 ชั่วโมง ถ้าไม่ได้เปิด `agy` นานกว่านั้น ตัวเลขจะค้างค่าล่าสุดไว้จนกว่าจะเปิด `agy` อีกครั้ง และเมื่อเก่ากว่า 30 นาทีจะบอกเวลาของข้อมูลต่อท้ายเหมือนของ Claude
 - **ความเป็นส่วนตัว:** ระหว่างเปิด limit ของ AGY Angeling จะส่ง token นี้ไปที่ `daily-cloudcode-pa.googleapis.com` (และ `cloudcode-pa.googleapis.com` เมื่อต้องลองที่ที่สอง) ทุก 5 นาที ไม่ส่งไปที่อื่น
 - API นี้ไม่มีเอกสารทางการ จึงอาจเปลี่ยนได้
 
