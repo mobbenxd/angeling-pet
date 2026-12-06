@@ -1,0 +1,23 @@
+src/main.swift
+  s_45b99b2c66aab5::t_0a1ae01f865f99 2068-2078,2083-2084,2096
+README.md
+  s_45b99b2c66aab5::t_c3f372d15bd298 157
+docs/Usage-Limits.md
+  s_45b99b2c66aab5::t_38b405478fe297 106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1a98f17442d8af2b8a997f31029b4b1e41907404",
+  "prompts": {},
+  "sessions": {
+    "s_45b99b2c66aab5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "abe8ded1-b71b-42f9-8e82-50a848ac8847",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
