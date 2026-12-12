@@ -59,6 +59,15 @@ rm ~/.claude/angeling-pet/state/<session-id>.json
 | แอป Claude desktop | ต้องเป็นแอปเวอร์ชันที่รองรับ Code tab ถ้ายังไม่ไป Angeling จะแค่เรียกแอป Claude ขึ้นมา |
 | session ที่เริ่มก่อนติดตั้ง | ยังไม่รู้ว่าอยู่หน้าต่างไหน จะรู้หลังจาก session นั้นมีความเคลื่อนไหวครั้งถัดไป |
 
+## ไม่มีปุ่ม 💬 บนแถว session
+
+- Claude Code ต้องเป็น 2.1.345 ขึ้นไป เช็กด้วย `claude --version` (แอป Claude desktop อัปเดตตัวเองอยู่แล้ว)
+- session ที่เปิดอยู่ก่อนติดตั้งหรืออัปเดต Angeling จะมีปุ่มหลังทำงานจบอีกหนึ่งรอบ
+- เช็กว่าเปิด ตั้งค่า… → ทั่วไป → **พิมพ์ข้อความถึง session จากบับเบิล** อยู่
+- เช็กว่ามี hook แล้ว: `grep inbox.sh ~/.claude/settings.json` ถ้าไม่มี ให้รันตัวติดตั้งอีกครั้ง
+
+ดู[พิมพ์ข้อความถึง session](Session-Chat.md)
+
 ## ไม่มี emote
 [รันคำสั่งติดตั้งซ้ำ](Installation.md)เพื่อดาวน์โหลดใหม่ (ดู [Emote และท่าทาง](Emotes-and-Animations.md))
 

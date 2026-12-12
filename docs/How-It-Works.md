@@ -14,6 +14,7 @@ LINE (Dock badge + Notification Center) ── ทุก 3 วินาที �
 | `~/Applications/Angeling.app` | ตัวแอป |
 | `~/.claude/angeling-pet/hook.sh` | hook ที่ Claude Code เรียก |
 | `~/.claude/angeling-pet/permit.sh`, `permits/` | hook `PermissionRequest` ที่รอปุ่มบน Angeling และไฟล์คำขอ / คำตอบ ดู[ตอบคำขออนุญาต](Permission-Buttons.md) |
+| `~/.claude/angeling-pet/inbox.sh`, `inbox/` | hook ที่รอข้อความที่พิมพ์จากบับเบิล และไฟล์ข้อความ ดู[พิมพ์ข้อความถึง session](Session-Chat.md) |
 | `~/.claude/angeling-pet/state/*.json` | สถานะของแต่ละ session |
 | `~/.claude/angeling-pet/reminders.json` | การเตือนที่ตั้งไว้ |
 | `~/.claude/angeling-pet/spritesheet.webp`, `emotes/`, `sounds/` | ภาพและเสียงเตือน |
@@ -43,6 +44,8 @@ LINE (Dock badge + Notification Center) ── ทุก 3 วินาที �
 - ใช้เวลาประมาณ 50–80 ms ต่อ event
 
 `permit.sh` เป็น hook แยกสำหรับ `PermissionRequest` อย่างเดียว (timeout 600 วินาที) มันรอให้กดปุ่มบน Angeling ขณะที่กล่องถามของ Claude Code ขึ้นไปพร้อมกัน ตอบฝั่งไหนก่อนฝั่งนั้นชนะ ดู[ตอบคำขออนุญาต](Permission-Buttons.md#หลักการทำงาน)
+
+`inbox.sh` เป็น hook แยกสำหรับ `SessionStart` และ `Stop` แบบ `asyncRewake` (timeout 86400 วินาที) มันรออยู่เบื้องหลังในแต่ละ session จนมีข้อความที่พิมพ์จากบับเบิล แล้วส่งให้ Claude และปลุก session ถ้ามันว่างอยู่ ตอนส่ง มันเรียก `hook.sh` ด้วย event `AngelingMessage` (event ของ Angeling เอง ไม่ใช่ของ Claude Code) เพื่ออัปเดตแถวของ session ดู[พิมพ์ข้อความถึง session](Session-Chat.md#หลักการทำงาน)
 
 ## ไฟล์ state
 

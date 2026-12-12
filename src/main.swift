@@ -438,6 +438,82 @@ func syncQuestionFlag(_ on: Bool) {
     }
 }
 
+// MARK: - Session chat (a message typed on the pet)
+//   hooks/angeling-inbox.sh waits inside each session (an asyncRewake hook) for
+//   inbox/<session>.<ms>.msg and hands the text to Claude, waking the session if it was idle.
+//   Nothing is typed into another app's window, so this needs no Accessibility permission.
+
+// Debug: ANGELING_INBOX_DIR points at another inbox, as ANGELING_STATE_DIR does for the sessions.
+let inboxDir = ProcessInfo.processInfo.environment["ANGELING_INBOX_DIR"].map { URL(fileURLWithPath: $0) }
+    ?? baseDir.appendingPathComponent("inbox")
+
+enum SessionChat {
+    /// A message nobody picked up within this long is dropped (the hook does the same).
+    static let expiry: Double = 600
+
+    /// Sessions whose hook said they take messages, and those with a message still waiting.
+    /// Old messages and the files of sessions that are gone are cleared on the way.
+    static func scan(known: Set<String>) -> (capable: Set<String>, queued: Set<String>) {
+        let fm = FileManager.default
+        var capable = Set<String>(), queued = Set<String>()
+        let now = Date().timeIntervalSince1970
+        for f in (try? fm.contentsOfDirectory(at: inboxDir, includingPropertiesForKeys: nil)) ?? [] {
+            let parts = f.lastPathComponent.split(separator: ".").map(String.init)
+            guard parts.count >= 2, let id = parts.first else { continue }
+            switch parts.last {
+            case "on":
+                // A session that ended without its hook hearing of it: no row, nobody on the pipe.
+                if known.contains(id) || listening(id) { capable.insert(id) }
+                else { for ext in ["on", "pid", "fifo"] { try? fm.removeItem(at: inboxDir.appendingPathComponent("\(id).\(ext)")) } }
+            case "msg":
+                if parts.count == 3, let ms = Double(parts[1]), now - ms / 1000 < expiry { queued.insert(id) }
+                else { try? fm.removeItem(at: f) }
+            default: break
+            }
+        }
+        return (capable, queued)
+    }
+
+    /// The hook holds inbox/<session>.fifo open while it waits, so a write end opens only then.
+    private static func pipe(_ id: String) -> Int32? {
+        let fd = open(inboxDir.appendingPathComponent("\(id).fifo").path, O_WRONLY | O_NONBLOCK)
+        return fd >= 0 ? fd : nil
+    }
+    static func listening(_ id: String) -> Bool {
+        guard let fd = pipe(id) else { return false }
+        close(fd)
+        return true
+    }
+
+    /// Leaves the message for the session's hook and pokes it. With no hook waiting right now
+    /// (it has just delivered one), the message waits for the next, which starts when Claude stops.
+    @discardableResult
+    static func send(_ text: String, to id: String) -> Bool {
+        let f = inboxDir.appendingPathComponent("\(id).\(Int(Date().timeIntervalSince1970 * 1000)).msg")
+        guard (try? Data(text.utf8).write(to: f, options: .atomic)) != nil else { return false }
+        if let fd = pipe(id) { _ = write(fd, "\n", 1); close(fd) }
+        return true
+    }
+
+    static func cancel(_ id: String) {
+        for f in (try? FileManager.default.contentsOfDirectory(at: inboxDir, includingPropertiesForKeys: nil)) ?? []
+        where f.pathExtension == "msg" && f.lastPathComponent.hasPrefix(id + ".") {
+            try? FileManager.default.removeItem(at: f)
+        }
+    }
+
+    /// The hooks wait only while this file exists, so turning the feature off leaves nothing running.
+    static func syncFlag(_ on: Bool) {
+        let f = inboxDir.appendingPathComponent("enabled")
+        if on {
+            try? FileManager.default.createDirectory(at: inboxDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            if !FileManager.default.fileExists(atPath: f.path) { FileManager.default.createFile(atPath: f.path, contents: nil) }
+        } else {
+            try? FileManager.default.removeItem(at: f)
+        }
+    }
+}
+
 // MARK: - Themes
 //   Classic is the original pink bubble. The minimal themes drop emoji and framed rows: a coloured
 //   dot marks each row's state, the status sits on the right, and only rows that need you are tinted.
@@ -2253,6 +2329,8 @@ final class RowView: NSView {
     let label = NSTextField(wrappingLabelWithString: "")
     var onClick: (() -> Void)?
     var onRightClick: ((NSEvent) -> Void)?
+    /// Set on a session's row, so the message field can find the row it belongs under.
+    var sessionID: String?
     private var hovering = false { didSet { needsDisplay = true } }
 
     var accent: NSColor? { didSet { needsDisplay = true } }
@@ -2289,7 +2367,7 @@ final class RowView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if let hit = super.hitTest(point), hit is PillButton { return hit }
+        if let hit = super.hitTest(point), hit is PillButton || hit is IconButton { return hit }
         return frame.contains(point) && (onClick != nil || onRightClick != nil) ? self : super.hitTest(point)
     }
 
@@ -2406,6 +2484,108 @@ final class PillButton: NSView {
     }
 }
 
+/// A small symbol button in a row's top right corner (the speech bubble that opens a session's message field).
+final class IconButton: NSView {
+    let symbol: String
+    var active = false { didSet { needsDisplay = true } }
+    var onClick: (() -> Void)?
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var roCursor = false
+
+    init(symbol: String) {
+        self.symbol = symbol
+        super.init(frame: .zero)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let tint = active ? theme.running : theme.minimal ? theme.secondary : theme.project
+        if hovering || active {
+            tint.withAlphaComponent(active ? 0.18 : 0.12).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: theme.ragnarok ? 3 : 6, yRadius: theme.ragnarok ? 3 : 6).fill()
+        }
+        guard let img = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium)) else { return }
+        let tinted = NSImage(size: img.size, flipped: false) { rect in
+            img.draw(in: rect)
+            tint.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        let sz = tinted.size
+        tinted.draw(in: NSRect(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2, width: sz.width, height: sz.height),
+                    from: .zero, operation: .sourceOver, fraction: hovering || active ? 1 : 0.75)
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with e: NSEvent) { hovering = true; roCursor = pointerEntered() }
+    override func mouseExited(with e: NSEvent) { hovering = false; pointerExited(roCursor) }
+    override func mouseDown(with e: NSEvent) {}
+    override func mouseUp(with e: NSEvent) {
+        if bounds.contains(convert(e.locationInWindow, from: nil)) { onClick?() }
+    }
+}
+
+/// The one-line field under a session's row for typing it a message: Return sends, Esc closes.
+/// It lives in the bubble rather than in the row, so it keeps its text and the keyboard while rows are rebuilt.
+final class ChatInput: NSView, NSTextFieldDelegate {
+    static let height: CGFloat = 24
+    let field = NSTextField()
+    var onSend: ((String) -> Void)?
+    var onCancel: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 12)
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = self
+        addSubview(field)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Colours follow the theme, which can change while the field is open.
+    func style() {
+        field.textColor = theme.text
+        field.placeholderAttributedString = NSAttributedString(string: "พิมพ์ถึง Claude แล้วกด Return · Esc ปิด", attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: theme.secondary])
+        needsDisplay = true
+    }
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        field.frame = NSRect(x: 9, y: (s.height - 17) / 2, width: s.width - 18, height: 17)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let radius = theme.ragnarok ? 3 : r.height / 2
+        let path = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
+        (theme.ragnarok ? NSColor.white : theme.bubbleFill).setFill()
+        path.fill()
+        theme.running.setStroke()
+        path.lineWidth = 1.2
+        path.stroke()
+    }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { NSSound.beep() } else { onSend?(text) }
+            return true
+        }
+        if sel == #selector(NSResponder.cancelOperation(_:)) { onCancel?(); return true }
+        return false
+    }
+}
+
+/// The pet's window. It takes the keyboard only while a message is being typed in the bubble;
+/// being a non-activating panel, it does so without bringing Angeling in front of your app.
+final class PetPanel: NSPanel {
+    var typing = false
+    override var canBecomeKey: Bool { typing }
+}
+
 // Swift 6.2 ships with the macOS 26 SDK; source builds on older tools keep the plain fallback.
 #if compiler(>=6.2)
 @available(macOS 26, *)
@@ -2443,6 +2623,9 @@ final class BubbleView: NSView {
     /// Ragnarok's window title bar sits above the rows.
     var titleBar: CGFloat { theme.ragnarok ? 18 : 0 }
 
+    /// Stays above the rows through every rebuild (the message field); never re-added, so it keeps the keyboard.
+    weak var overlay: NSView?
+
     /// Lays the rows out top-to-bottom and returns the bubble size.
     func set(rows: [RowView], width: CGFloat) -> NSSize {
         subviews.filter { $0 is RowView }.forEach { $0.removeFromSuperview() }
@@ -2453,7 +2636,7 @@ final class BubbleView: NSView {
         for r in rows {
             y -= r.frame.height
             r.frame.origin = NSPoint(x: pad, y: y)
-            addSubview(r)
+            if let overlay, overlay.superview === self { addSubview(r, positioned: .below, relativeTo: overlay) } else { addSubview(r) }
             y -= gap
         }
         return NSSize(width: width, height: h)
@@ -2784,8 +2967,17 @@ final class PetController: NSObject, NSMenuDelegate {
         refresh()
     }
     let winWidth: CGFloat = 300
-    let panel: NSPanel
+    let panel: PetPanel
     let bubble = BubbleView(frame: .zero)
+    let chatInput = ChatInput()
+    var chatSession: String?              // the session whose message field is open
+    var chatCapable: Set<String> = []     // sessions whose inbox hook is in place
+    var chatQueued: Set<String> = []      // sessions with a message not picked up yet
+    /// A 💬 on each session's row for typing it a message (needs the inbox hook).
+    var sessionChat: Bool {
+        get { flag("sessionChat") }
+        set { d.set(newValue, forKey: "sessionChat"); SessionChat.syncFlag(newValue); if !newValue { endChat() }; refresh() }
+    }
     let pet = PetView(frame: .zero)
     let badge = BadgeView(frame: .zero)
     let lineBadge = BadgeView(frame: .zero)
@@ -2966,7 +3158,7 @@ final class PetController: NSObject, NSMenuDelegate {
     init(sheet: SpriteSheet) {
         angeling = sheet
         self.sheet = PetController.sprite(PetController.characterChoice, angeling: sheet)
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 140),
+        panel = PetPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 140),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.isOpaque = false
@@ -2994,6 +3186,9 @@ final class PetController: NSObject, NSMenuDelegate {
         discordBadge.toolTip = "Discord ยังไม่อ่าน (DM และ @mention)"
         content.addSubview(toggle)
         bubble.onClick = { [weak self] in self?.clicked() }
+        bubble.overlay = chatInput
+        chatInput.onSend = { [weak self] text in self?.sendChat(text) }
+        chatInput.onCancel = { [weak self] in self?.endChat(); self?.refresh() }
         emote.animates = true
         emote.imageScaling = .scaleNone
         emote.isHidden = true
@@ -3030,7 +3225,7 @@ final class PetController: NSObject, NSMenuDelegate {
         statusItem.menu = m
 
         if !petHidden { panel.orderFrontRegardless() }
-        if ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] == nil { syncPermitFlag(permitButtons); syncQuestionFlag(permitQuestions) }
+        if ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] == nil { syncPermitFlag(permitButtons); syncQuestionFlag(permitQuestions); SessionChat.syncFlag(sessionChat) }
         play("idle")
         refresh()
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
@@ -3860,6 +4055,53 @@ final class PetController: NSObject, NSMenuDelegate {
         refresh()
     }
 
+    /// The 💬 on a session's row: opens the message field under it, or closes it again.
+    func toggleChat(_ s: SessionState) {
+        guard let id = s.session else { return }
+        let closing = chatSession == id
+        endChat()
+        guard !closing else { refresh(); return }
+        chatSession = id
+        refresh()   // the row makes room and the field lands on it
+        guard chatSession == id else { return }   // its row isn't on screen
+        panel.typing = true
+        panel.makeKey()
+        panel.makeFirstResponder(chatInput.field)
+    }
+
+    func endChat() {
+        guard chatSession != nil else { return }
+        chatSession = nil
+        chatInput.field.stringValue = ""
+        let wasKey = panel.isKeyWindow
+        panel.makeFirstResponder(nil)
+        chatInput.removeFromSuperview()
+        panel.typing = false
+        // A key window that is ordered out hands the keyboard back to the app in front.
+        if wasKey { panel.orderOut(nil); if !petHidden { panel.orderFrontRegardless() } }
+    }
+
+    func sendChat(_ text: String) {
+        guard let id = chatSession else { return }
+        guard SessionChat.send(text, to: id) else { NSSound.beep(); return }
+        endChat()
+        setOverride("waving", for: 0.8)
+        showEmote("heh", for: 2)
+        refresh()
+    }
+
+    /// Puts the message field over the room its session's row keeps under the text.
+    func placeChatInput() {
+        guard let id = chatSession else { return }
+        guard bubbleSize != .zero, let row = bubble.subviews.compactMap({ $0 as? RowView }).first(where: { $0.sessionID == id }) else {
+            endChat()   // its row left the bubble (quiet mode, a hidden list)
+            return
+        }
+        chatInput.style()
+        chatInput.frame = NSRect(x: row.frame.minX + 8, y: row.frame.minY + 6, width: row.frame.width - 16, height: ChatInput.height)
+        if chatInput.superview !== bubble { bubble.addSubview(chatInput) }
+    }
+
     // Menus: the pet's right-click menu and the menu bar menu share items.
     func makeMenu(forStatusBar: Bool) -> NSMenu {
         let m = NSMenu()
@@ -4035,6 +4277,15 @@ final class PetController: NSObject, NSMenuDelegate {
             } }
         }
         syncPermitKeys()
+        // Sessions that take a typed message. Debug: ANGELING_CHAT=1 makes every session one.
+        if ProcessInfo.processInfo.environment["ANGELING_CHAT"] == "1" {
+            chatCapable = Set(sessions.compactMap { $0.0.session })
+        } else if sessionChat {
+            (chatCapable, chatQueued) = SessionChat.scan(known: Set(sessions.compactMap { $0.0.session }))
+        } else {
+            (chatCapable, chatQueued) = ([], [])
+        }
+        if let id = chatSession, !chatCapable.contains(id) { endChat() }
         let live = visibleSessions()
         let primary = live.first
         checkReminders(now)
@@ -4152,6 +4403,7 @@ final class PetController: NSObject, NSMenuDelegate {
                                         + makeRows(urgent, urgentOnly: true)
                                       : makeRows(live)
             bubbleSize = rows.isEmpty ? .zero : bubble.set(rows: rows, width: winWidth)
+            placeChatInput()
         }
         let showBubble = bubbleSize != .zero
         bubble.isHidden = !showBubble
@@ -4288,7 +4540,8 @@ final class PetController: NSObject, NSMenuDelegate {
             + (discordVisible ? "|D\(discordUnread)" : "")
         let limitSig = limitProviders.map { "\($0.rawValue)\(limitState($0).signature)\(limitStale[$0].map { "~\(Int($0.timeIntervalSince1970))" } ?? "")" }.joined()
         let permitSig = permits.map { p in p.id + "s\(questionStep[p.id] ?? 0)\(questionNudge.contains(p.id))" + (questionPicks[p.id].map { "\($0.sorted { $0.key < $1.key }.map { $0.value })" } ?? "") }.joined(separator: ",")
-        return "\(expanded)|\(permitSig)|\(limitSig)\(limitsLeft)\(limitPlace)\(limitWindows)|\(showTask)\(showText)\(showPlan)|\(idleQuiet)|\(lineSig)|\(reminderSignature())|\(meetingSignature())\(breakSignature())|" + live.map { s, st in
+        let chatSig = "C\(chatSession ?? "")\(chatCapable.sorted().joined())Q\(chatQueued.sorted().joined())"
+        return "\(expanded)|\(chatSig)|\(permitSig)|\(limitSig)\(limitsLeft)\(limitPlace)\(limitWindows)|\(showTask)\(showText)\(showPlan)|\(idleQuiet)|\(lineSig)|\(reminderSignature())|\(meetingSignature())\(breakSignature())|" + live.map { s, st in
             "\(s.session ?? "")\(st)\(s.updated ?? 0)"
         }.joined(separator: ",")
     }
@@ -4305,6 +4558,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     func makeRows(_ live: [(SessionState, String)], urgentOnly: Bool = false) -> [RowView] {
         let w = winWidth - bubble.pad * 2
+        let chatRoom: CGFloat = 24   // kept clear at the right of a session's first line, for its 💬
         let normal = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 12), .foregroundColor: theme.text]
         let dim = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 11), .foregroundColor: theme.secondary]
 
@@ -4312,10 +4566,18 @@ final class PetController: NSObject, NSMenuDelegate {
             var status = statusLabel[st] ?? ""
             if let plan = s.plan, !plan.isEmpty { status += " · \(plan.filter { $0.s == "completed" }.count)/\(plan.count)" }
             let statusColor = ["waiting", "done"].contains(st) || (theme.minimal && st == "failed") ? theme.color(st) : theme.secondary
+            // The header stops short of the 💬 in the row's corner.
+            let chat = chatCapable.contains(s.session ?? "")
             let out = rowHeader(icon: icons[st] ?? "", title: s.project ?? "?", titleColor: theme.project, dot: theme.color(st),
-                                status: status, statusColor: statusColor, statusBold: ["waiting", "done"].contains(st), width: w)
+                                status: status, statusColor: statusColor, statusBold: ["waiting", "done"].contains(st), width: w - (chat ? chatRoom : 0))
+            if chat && !theme.minimal {
+                let para = NSMutableParagraphStyle()
+                para.tailIndent = -chatRoom
+                out.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: out.length))
+            }
             if detailed && showTask, let t = s.task, !t.isEmpty { out.append(rowLine("งาน: \(t)", size: 11, color: theme.secondary)) }
             if showText, let t = s.text, !t.isEmpty { out.append(rowLine(t)) }
+            if chatQueued.contains(s.session ?? "") { out.append(rowLine("ข้อความรอส่ง: ถึง Claude เมื่องานที่ทำอยู่จบ", size: 11, color: theme.secondary)) }
             if detailed && showPlan, let plan = s.plan, !plan.isEmpty {
                 for p in plan {
                     let mark = p.s == "completed" ? "✓" : (p.s == "in_progress" ? "▸" : "○")
@@ -4327,7 +4589,18 @@ final class PetController: NSObject, NSMenuDelegate {
         }
 
         func sessionRow(_ s: SessionState, _ st: String, detailed: Bool) -> RowView {
-            let r = RowView(text: rowText(s, st, detailed: detailed), width: w, clickable: true)
+            let id = s.session ?? ""
+            let chat = chatCapable.contains(id), chatting = chat && chatSession == id
+            let r = RowView(text: rowText(s, st, detailed: detailed), width: w, clickable: true, footer: chatting ? ChatInput.height + 8 : 0)
+            r.sessionID = s.session
+            if chat {
+                let b = IconButton(symbol: "bubble.left")
+                b.active = chatting
+                b.toolTip = chatting ? "ปิดช่องพิมพ์" : "พิมพ์ข้อความถึง session นี้"
+                b.frame = NSRect(x: w - 28, y: r.frame.height - 23, width: 20, height: 18)
+                b.onClick = { [weak self] in self?.toggleChat(s) }
+                r.addSubview(b)
+            }
             r.toolTip = "คลิกเพื่อไปที่ session นี้ · คลิกขวาเพื่อซ่อนแถวนี้"
             if st == "done" {
                 // Minimal themes mark a finished row with its green dot alone.
@@ -4347,6 +4620,20 @@ final class PetController: NSObject, NSMenuDelegate {
                 open.target = self; open.representedObject = s.session
                 let hide = m.addItem(withTitle: "ซ่อนแถวนี้", action: #selector(PetController.rowMenuDismiss(_:)), keyEquivalent: "")
                 hide.target = self; hide.representedObject = s.session
+                if let self, self.sessionChat {
+                    if chat {
+                        let type = m.addItem(withTitle: "พิมพ์ข้อความถึง session นี้…", action: #selector(PetController.rowMenuChat(_:)), keyEquivalent: "")
+                        type.target = self; type.representedObject = s.session
+                        if self.chatQueued.contains(id) {
+                            let drop = m.addItem(withTitle: "ยกเลิกข้อความที่รอส่ง", action: #selector(PetController.rowMenuCancelChat(_:)), keyEquivalent: "")
+                            drop.target = self; drop.representedObject = s.session
+                        }
+                    } else {
+                        let none = m.addItem(withTitle: "ยังพิมพ์ข้อความถึง session นี้ไม่ได้", action: nil, keyEquivalent: "")
+                        none.isEnabled = false
+                        none.toolTip = "ต้องใช้ Claude Code 2.1.345 ขึ้นไป · session ที่เปิดอยู่ก่อนติดตั้งจะใช้ได้หลังทำงานจบอีกหนึ่งรอบ"
+                    }
+                }
                 m.addItem(.separator())
                 m.addItem(withTitle: "แสดงในบับเบิล", action: nil, keyEquivalent: "").isEnabled = false
                 for (title, key) in [("งานที่สั่ง (prompt)", "showTask"), ("ข้อความล่าสุด / สิ่งที่กำลังทำ", "showText"), ("Task list", "showPlan")] {
@@ -4549,6 +4836,8 @@ final class PetController: NSObject, NSMenuDelegate {
         // Finished tasks stay listed in green until opened, dismissed, or 30 min old.
         ranked += live.filter { $0.1 == "done" }.map { (sessionRow($0.0, $0.1, detailed: false), false) }
         guard !ranked.isEmpty else { return [] }
+        // The row being typed under stays on screen even when others outrank it.
+        if let id = chatSession, let i = ranked.firstIndex(where: { $0.row.sessionID == id }), i > 1 { ranked.insert(ranked.remove(at: i), at: 0) }
         var rows = ranked.prefix(2).map { $0.row }
         let hidden = ranked.dropFirst(2)
         if !hidden.isEmpty {
@@ -4803,6 +5092,14 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     @objc func rowMenuOpen(_ sender: NSMenuItem) { menuOpenSession(sender) }
+    @objc func rowMenuChat(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let s = sessions.first(where: { $0.0.session == id })?.0 else { return }
+        if chatSession != id { toggleChat(s) }
+    }
+    @objc func rowMenuCancelChat(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { SessionChat.cancel(id) }
+        refresh()
+    }
     @objc func rowMenuDismiss(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,
               let s = sessions.first(where: { $0.0.session == id })?.0 else { return }
@@ -4905,6 +5202,11 @@ struct SettingsPane: View {
                     .disabled(!c.permitButtons)
             } footer: {
                 Text("ปุ่ม อนุญาต / ปฏิเสธ และตัวเลือกคำถามขึ้นในบับเบิลพร้อมกับที่ Claude Code ถาม ตอบที่ไหนก่อนก็ได้ ปิดคำถามแล้วต้องตอบใน Claude Code เอง").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("พิมพ์ข้อความถึง session จากบับเบิล", isOn: m.bind({ c.sessionChat }, { c.sessionChat = $0 }))
+            } footer: {
+                Text("กด 💬 บนแถวของ session แล้วพิมพ์ได้เลย ข้อความถึง Claude ทันทีโดยไม่ต้องสลับหน้าต่าง ใช้ได้กับ Claude Code 2.1.345 ขึ้นไป").font(.caption).foregroundStyle(.secondary)
             }
             Section("แสดงในบับเบิล") {
                 Toggle("งานที่สั่ง (prompt)", isOn: m.flag("showTask"))
@@ -5351,6 +5653,14 @@ if let snap = ProcessInfo.processInfo.environment["ANGELING_SNAPSHOT"] {
     controller.refresh()
     if env["ANGELING_HOVER"] != nil { controller.toggle.isHidden = false }
     if let e = env["ANGELING_EMOTE"] { controller.showEmote(e, for: 10) }
+    // ANGELING_CHAT_OPEN=<session> opens that session's message field, ANGELING_CHAT_TEXT types into it
+    // and ANGELING_CHAT_SEND sends what was typed.
+    if let id = env["ANGELING_CHAT_OPEN"], let s = controller.sessions.first(where: { $0.0.session == id })?.0 {
+        controller.toggleChat(s)
+        controller.chatInput.field.stringValue = env["ANGELING_CHAT_TEXT"] ?? ""
+        FileHandle.standardError.write("chat: open=\(controller.chatSession == id) key=\(controller.panel.isKeyWindow) editing=\(controller.chatInput.field.currentEditor() != nil)\n".data(using: .utf8)!)
+        if env["ANGELING_CHAT_SEND"] != nil, let t = env["ANGELING_CHAT_TEXT"] { controller.sendChat(t) }
+    }
     if let a = env["ANGELING_ANIM"] { controller.setOverride(a, for: 10) }
     if env["ANGELING_LATEST_VERSION"] != nil || env["ANGELING_FAKE_VERSION"] != nil { controller.checkForUpdates(manual: false) }
     if let t = env["ANGELING_SETTINGS"] { controller.settings.show(SettingsTab(rawValue: t) ?? .general) }

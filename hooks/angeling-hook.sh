@@ -75,7 +75,7 @@ echo "$INPUT" | $JQ -c --arg now "$(date +%s)" \
       project: ((.cwd // $p.cwd // "") | base),
       task: $p.task,
       # A Notification follows PermissionRequest 6 s later: restarting the clock would alert twice.
-      updated: (if .hook_event_name == "Notification" and $p.state == "waiting" then $p.updated else ($now | tonumber) end),
+      updated: (if (.hook_event_name == "Notification" or .hook_event_name == "AngelingMessage") and $p.state == "waiting" then $p.updated else ($now | tonumber) end),
       host: (if $host != "" then $host else $p.host end),
       app: (if $app != "" then $app else $p.app end),
       term: (if $term != "" then $term else $p.term end),
@@ -98,6 +98,12 @@ echo "$INPUT" | $JQ -c --arg now "$(date +%s)" \
                         text: {"agent-message": "agent ส่งงานกลับมา", "task-notification": "งานเบื้องหลังเสร็จ",
                                "cross-session-message": "มีข้อความจาก session อื่น"}[$inj]}
           else {state: "running", text: "รับงานแล้ว!", task: (.prompt // "" | short(80)), plan: []} end
+      elif .hook_event_name == "AngelingMessage" then
+        # A message typed on the pet (inbox.sh sends this, not Claude Code). It starts a task in a
+        # session that had finished; a busy session keeps its task and plan.
+        (if ($p.state // "idle") | test("^(done|idle)$") then {state: "running", task: (.prompt // "" | short(80)), plan: []}
+         else {state: $p.state} end)
+        + {text: ("ได้รับข้อความ: " + (.prompt // "" | short(60)))}
       elif .hook_event_name == "PreToolUse" then
         (if (.tool_name // "") | test("wrap_up$") then
            {state: "running", text: "สรุปงาน", plan: ($p.plan // [] | map(. + {s: "completed"}))}

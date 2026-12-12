@@ -75,6 +75,11 @@ ANGELING_SNAPSHOT=/tmp/a.png ~/Applications/Angeling.app/Contents/MacOS/Angeling
 | `ANGELING_STATE_DIR=/path` | อ่านไฟล์ session จำลองจากโฟลเดอร์นี้แทนของจริง |
 | `ANGELING_PERMIT_DIR=/path` | อ่านคำขออนุญาตจำลอง (`<id>.json` แบบใน[ตอบคำขออนุญาต](Permission-Buttons.md#หลักการทำงาน)) ใส่ `"pid": 0` เพื่อข้ามการเช็กว่า hook ยังอยู่ |
 | `ANGELING_PERMIT_STEP=2` | ให้คำถามจำลองอยู่ที่ข้อนี้ (นับจาก 0; เท่ากับจำนวนข้อคือหน้าสรุป) ข้อก่อนหน้าตอบตัวเลือกแรกไว้ |
+| `ANGELING_CHAT=1` | ให้ทุก session มีปุ่ม 💬 เหมือน hook `inbox.sh` รออยู่ (ดู[พิมพ์ข้อความถึง session](Session-Chat.md#หลักการทำงาน)) |
+| `ANGELING_CHAT_OPEN=<session>` | เปิดช่องพิมพ์ใต้แถวของ session นี้ และพิมพ์ลง stderr ว่าหน้าต่างรับคีย์บอร์ดได้หรือไม่ |
+| `ANGELING_CHAT_TEXT="ข้อความ"` | ใส่ข้อความนี้ในช่องพิมพ์ที่เปิดด้วย `ANGELING_CHAT_OPEN` |
+| `ANGELING_CHAT_SEND=1` | ส่งข้อความใน `ANGELING_CHAT_TEXT` จริง (เขียนลง inbox) ใช้คู่กับ `ANGELING_INBOX_DIR` |
+| `ANGELING_INBOX_DIR=/path` | ใช้โฟลเดอร์ inbox นี้แทนของจริง |
 
 ## ทดสอบ hook
 
