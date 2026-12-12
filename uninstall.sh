@@ -7,6 +7,7 @@ SETTINGS="$HOME/.claude/settings.json"
 PLIST="$HOME/Library/LaunchAgents/local.angeling.pet.plist"
 
 pkill -x Angeling 2>/dev/null || true
+rm -f "$RUNTIME/inbox/enabled"   # the inbox hooks waiting in open sessions see this and leave
 launchctl bootout "gui/$(id -u)/local.angeling.pet" 2>/dev/null || true
 rm -f "$PLIST"
 rm -rf "$HOME/Applications/Angeling.app"
@@ -15,7 +16,7 @@ if [ -f "$SETTINGS" ] && command -v jq >/dev/null; then
   cp "$SETTINGS" "$SETTINGS.angeling-backup"
   jq '
     if .hooks then
-      .hooks |= (with_entries(.value |= map(select(([.hooks[]?.command] | map(tostring | test("angeling-pet/(hook|permit)\\.sh")) | any) | not)))
+      .hooks |= (with_entries(.value |= map(select(([.hooks[]?.command] | map(tostring | test("angeling-pet/(hook|permit|inbox)\\.sh")) | any) | not)))
                  | with_entries(select(.value | length > 0)))
     else . end' "$SETTINGS.angeling-backup" > "$SETTINGS.tmp" && jq -e . "$SETTINGS.tmp" >/dev/null && mv "$SETTINGS.tmp" "$SETTINGS"
   echo "Removed hooks from $SETTINGS (backup: $SETTINGS.angeling-backup)"

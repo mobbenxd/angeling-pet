@@ -12,6 +12,7 @@ SETTINGS="$HOME/.claude/settings.json"
 PLIST="$HOME/Library/LaunchAgents/local.angeling.pet.plist"
 HOOK_CMD="bash $RUNTIME/hook.sh"
 PERMIT_CMD="bash $RUNTIME/permit.sh"
+INBOX_CMD="bash $RUNTIME/inbox.sh"
 EVENTS='["SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","PostToolUseFailure","Notification","PermissionRequest","Stop","StopFailure","SubagentStop","SessionEnd"]'
 LOGIN=1
 for a in "$@"; do [ "$a" = "--no-login" ] && LOGIN=0; done
@@ -43,11 +44,13 @@ else
 fi
 
 echo "==> Files ($RUNTIME)"
-mkdir -p "$RUNTIME/state" "$RUNTIME/permits" "$RUNTIME/emotes" "$RUNTIME/sounds"
+mkdir -p "$RUNTIME/state" "$RUNTIME/permits" "$RUNTIME/inbox" "$RUNTIME/emotes" "$RUNTIME/sounds"
+chmod 700 "$RUNTIME/inbox"
 cp "$ROOT/hooks/angeling-hook.sh" "$RUNTIME/hook.sh"
 cp "$ROOT/hooks/angeling-permit.sh" "$RUNTIME/permit.sh"
+cp "$ROOT/hooks/angeling-inbox.sh" "$RUNTIME/inbox.sh"
 cp "$ROOT/uninstall.sh" "$RUNTIME/uninstall.sh"
-chmod +x "$RUNTIME/hook.sh" "$RUNTIME/permit.sh" "$RUNTIME/uninstall.sh"
+chmod +x "$RUNTIME/hook.sh" "$RUNTIME/permit.sh" "$RUNTIME/inbox.sh" "$RUNTIME/uninstall.sh"
 cp "$ROOT/assets/spritesheet.webp" "$RUNTIME/spritesheet.webp"
 cp "$ROOT"/assets/emotes/*.gif "$RUNTIME/emotes/" 2>/dev/null || true
 cp "$ROOT"/assets/sounds/*.mp3 "$RUNTIME/sounds/" 2>/dev/null || true
@@ -75,12 +78,15 @@ if [ -f "$SETTINGS" ] || command -v claude >/dev/null || [ -d "$HOME/.claude/pro
     cp "$SETTINGS" "$SETTINGS.angeling-backup"
     # The permit hook waits for a click on the pet, so it gets a long timeout; Claude Code's own
     # prompt shows meanwhile and answering it there stops the hook.
-    "$JQ" --arg cmd "$HOOK_CMD" --arg permit "$PERMIT_CMD" --argjson events "$EVENTS" '
-      def add($e; $c; $t):
+    # The inbox hook waits in the background (asyncRewake) for a message typed on the pet, for as
+    # long as the session lives, so its timeout is a day.
+    "$JQ" --arg cmd "$HOOK_CMD" --arg permit "$PERMIT_CMD" --arg inbox "$INBOX_CMD" --argjson events "$EVENTS" '
+      def add($e; $c; $t; $extra):
         if ((.hooks[$e] // []) | map(.hooks[]?.command) | index($c)) != null then .
-        else .hooks[$e] = ((.hooks[$e] // []) + [{"matcher": "*", "hooks": [{"type": "command", "command": $c, "timeout": $t}]}])
+        else .hooks[$e] = ((.hooks[$e] // []) + [{"matcher": "*", "hooks": [{"type": "command", "command": $c, "timeout": $t} + $extra]}])
         end;
-      reduce $events[] as $e (.; add($e; $cmd; 5)) | add("PermissionRequest"; $permit; 600)' "$SETTINGS.angeling-backup" > "$SETTINGS.tmp" && "$JQ" -e . "$SETTINGS.tmp" >/dev/null && mv "$SETTINGS.tmp" "$SETTINGS"
+      reduce $events[] as $e (.; add($e; $cmd; 5; {})) | add("PermissionRequest"; $permit; 600; {})
+      | add("SessionStart"; $inbox; 86400; {asyncRewake: true}) | add("Stop"; $inbox; 86400; {asyncRewake: true})' "$SETTINGS.angeling-backup" > "$SETTINGS.tmp" && "$JQ" -e . "$SETTINGS.tmp" >/dev/null && mv "$SETTINGS.tmp" "$SETTINGS"
     echo "    hook added to $SETTINGS (backup: $SETTINGS.angeling-backup)"
     CLAUDE=1
   fi

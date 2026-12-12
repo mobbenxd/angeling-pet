@@ -1,14 +1,15 @@
 # Angeling Pet
 
-A floating macOS desktop pet (Swift/AppKit) that shows Claude Code session status, rings reminders that it also adds to Calendar, shows the next Calendar meeting with a click to join, nudges you to rest and drink water, goes quiet during calls, meetings and screen mirroring, and shows unread counts for LINE and Discord. Distributed through GitHub Releases with a one-line installer.
+A floating macOS desktop pet (Swift/AppKit) that shows Claude Code session status, sends a message typed under a session's row to that session, rings reminders that it also adds to Calendar, shows the next Calendar meeting with a click to join, nudges you to rest and drink water, goes quiet during calls, meetings and screen mirroring, and shows unread counts for LINE and Discord. Distributed through GitHub Releases with a one-line installer.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/main.swift` | The whole app, one file. Sections (`// MARK:`): sprite sheet, Bomber characters, session state, permission prompts, Focus (jump to window), LINE, Discord, Updates, Reminders, Meetings (next Calendar events, read-only), Breaks (rest and water nudges from idle time), Quiet mode (call / meeting / mirroring detection), usage limits (Claude statusLine wrapper, Codex, AGY), rows/bubble, pet view, controller, settings window (SwiftUI), hotkeys (⌥⌘A/⌥⌘R always; ⌥⌘Y/⌥⌘N/⌥⌘1–4 only while a permission request waits), app entry plus debug modes |
+| `src/main.swift` | The whole app, one file. Sections (`// MARK:`): sprite sheet, Bomber characters, session state, permission prompts, session chat (a message typed on the pet), Focus (jump to window), LINE, Discord, Updates, Reminders, Meetings (next Calendar events, read-only), Breaks (rest and water nudges from idle time), Quiet mode (call / meeting / mirroring detection), usage limits (Claude statusLine wrapper, Codex, AGY), rows/bubble, pet view, controller, settings window (SwiftUI), hotkeys (⌥⌘A/⌥⌘R always; ⌥⌘Y/⌥⌘N/⌥⌘1–4 only while a permission request waits), app entry plus debug modes |
 | `hooks/angeling-hook.sh` | Claude Code hook (11 events). Writes `~/.claude/angeling-pet/state/<session>.json`, with a per-session mkdir lock and mktemp+mv writes |
 | `hooks/angeling-permit.sh` | `PermissionRequest` hook (installed as `permit.sh`, timeout 600). Writes `permits/<id>.json`, waits for the app's `permits/<id>.answer` (allow/always/deny, or a JSON answers object for AskUserQuestion, sent back as `updatedInput.answers`); exits at once unless `permits/enabled` exists and Angeling runs (and for AskUserQuestion when `permits/no-questions` exists). Claude Code's own prompt shows meanwhile; answering it there usually SIGTERMs the hook, and otherwise the hook sees the tool's result in the transcript and exits |
+| `hooks/angeling-inbox.sh` | `SessionStart` and `Stop` hook with `asyncRewake` (installed as `inbox.sh`, timeout 86400). Waits in the background for `inbox/<session>.<ms>.msg`, written by the app when a message is typed under a session's row (the app then pokes `inbox/<session>.fifo`), and exits 2 with the text, which Claude Code hands to Claude, waking an idle session. Exits at once unless `inbox/enabled` exists and `AI_AGENT` names Claude Code 2.1.345 or later (an older one would run it in the foreground and hang). `inbox/<session>.on` tells the app the session takes messages; on delivery the hook calls `hook.sh` with its own `AngelingMessage` event to update the row |
 | `install.sh` / `uninstall.sh` | Installer: prebuilt app from a bundle, or builds from source. The Claude hook is optional |
 | `get.sh` | One-line installer: downloads `Angeling.zip` from the latest release and runs its `install.sh` |
 | `scripts/build.sh` | `swiftc` build into an `.app`. Version comes from `ANGELING_VERSION`, then the latest git tag, then `dev` |
@@ -20,7 +21,7 @@ A floating macOS desktop pet (Swift/AppKit) that shows Claude Code session statu
 | `scripts/fetch-assets.sh` | Fills `assets/` from: a local Codex pet, then the latest release, then irowiki/myinstants |
 | `docs/` | User guide in **Thai**. `docs/README.md` is the index; every page ends with a link back to it |
 
-Runtime files: `~/Applications/Angeling.app`, `~/.claude/angeling-pet/` (hook, `permit.sh`, artwork, `state/`, `permits/`, `reminders.json`, `update.log`, and with limits on: `statusline.sh`, `statusline-orig.*`, `limits.json` from the status line, `limits-api.json` from the usage API, `limits-codex.json` and `limits-agy.json` for Codex and AGY), LaunchAgent `local.angeling.pet`, and UserDefaults domain `local.angeling.pet`.
+Runtime files: `~/Applications/Angeling.app`, `~/.claude/angeling-pet/` (hook, `permit.sh`, `inbox.sh`, artwork, `state/`, `permits/`, `inbox/`, `reminders.json`, `update.log`, and with limits on: `statusline.sh`, `statusline-orig.*`, `limits.json` from the status line, `limits-api.json` from the usage API, `limits-codex.json` and `limits-agy.json` for Codex and AGY), LaunchAgent `local.angeling.pet`, and UserDefaults domain `local.angeling.pet`.
 
 ## Build and check
 
@@ -37,7 +38,7 @@ ANGELING_SNAPSHOT=/path/out.png build/Angeling.app/Contents/MacOS/Angeling
 
 Fakes for snapshots are listed in `docs/Development.md`:
 - `ANGELING_EXPANDED`, `ANGELING_LIMITS`, `ANGELING_LIMIT_AGE`, `ANGELING_CODEX_LIMITS`, `ANGELING_AGY_LIMITS`, `ANGELING_LIMIT_MODE`, `ANGELING_LIMIT_PLACE`, `ANGELING_LIMIT_STYLE`, `ANGELING_LIMIT_WINDOWS`, `ANGELING_LIMIT_SIZE`, `ANGELING_LIMIT_OUTLINE`, `ANGELING_LIMIT_MODELS`, `ANGELING_HIDE_ACTIVITY`, `ANGELING_HOVER`, `ANGELING_EMOTE`, `ANGELING_FORM`, `ANGELING_SETTINGS`, `ANGELING_SETTINGS_HEIGHT`, `ANGELING_TEAMS_GUIDE`, `ANGELING_MENU`
-- `ANGELING_LINE_UNREAD`, `ANGELING_DISCORD_UNREAD`, `ANGELING_REMINDERS`, `ANGELING_PARSE`, `ANGELING_MEETINGS`, `ANGELING_BREAK`, `ANGELING_WATER`, `ANGELING_QUIET`, `ANGELING_STATE_DIR`, `ANGELING_PERMIT_DIR`, `ANGELING_PERMIT_STEP`, `ANGELING_THEME`
+- `ANGELING_LINE_UNREAD`, `ANGELING_DISCORD_UNREAD`, `ANGELING_REMINDERS`, `ANGELING_PARSE`, `ANGELING_MEETINGS`, `ANGELING_BREAK`, `ANGELING_WATER`, `ANGELING_QUIET`, `ANGELING_STATE_DIR`, `ANGELING_PERMIT_DIR`, `ANGELING_PERMIT_STEP`, `ANGELING_CHAT`, `ANGELING_CHAT_OPEN`, `ANGELING_CHAT_TEXT`, `ANGELING_CHAT_SEND`, `ANGELING_INBOX_DIR`, `ANGELING_THEME`
 - `ANGELING_CHARACTER`, `ANGELING_ANIM`
 - `ANGELING_FAKE_VERSION`, `ANGELING_LATEST_VERSION`, `ANGELING_RELEASE_NOTES`, `ANGELING_WHATS_NEW`, `ANGELING_UPDATE_NOW`, `ANGELING_UPDATE_CMD`
 
@@ -46,6 +47,8 @@ Installer tests go in a throwaway HOME:
 - Always pass `--no-login`; otherwise `launchctl` replaces the real `local.angeling.pet` login item.
 - The installer's `pkill` closes the user's real Angeling, so reopen it afterwards.
 - Never run `defaults delete local.angeling.pet` or `uninstall.sh --purge` in tests: `defaults` ignores HOME and wipes the user's real prefs.
+- `uninstall.sh` in a throwaway HOME still runs `launchctl bootout` on the real `local.angeling.pet` login item (`launchctl` ignores HOME). Load it again afterwards: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.angeling.pet.plist`.
+- Keep named pipes out of a test project's folder: a hook that reads the working tree (git-ai's checkpoint) blocks on opening one and the session hangs at PreToolUse.
 
 ## Rules
 
