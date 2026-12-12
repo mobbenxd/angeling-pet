@@ -1,0 +1,51 @@
+README.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 55,79
+  s_ee82e0115159a4::t_a93bee1041e12f 156
+src/main.swift
+  s_ee82e0115159a4::t_d2e724ed5298b0 4058-4104,4282-4288,4406,4543-4544,4561,4569-4570,4572-4577,4580,4592-4603,4623-4636,4839-4840,5095-5102,5206-5210,5663
+  s_ee82e0115159a4::t_05d77052e65fa7 441-445,449-516,2332-2333,2370,2487-2588,2626-2628,2639,2970,2972-2980,3161,3189-3191,3228
+  s_ee82e0115159a4::t_cd807242d0d158 446-448,4280-4281,5656-5662
+docs/Activity-Bubble.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 32-33
+docs/README.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 12,37
+docs/Usage.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 9,14
+uninstall.sh
+  s_ee82e0115159a4::t_3e05821504f5ea 19
+  s_ee82e0115159a4::t_b9080d8f5d8514 10
+docs/Session-Chat.md
+  s_ee82e0115159a4::t_a98ae31324e2b7 1-60
+docs/Troubleshooting.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 62-70
+CLAUDE.md
+  s_ee82e0115159a4::t_a93bee1041e12f 3,9,12,24,41,50-51
+docs/How-It-Works.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 17,48
+  s_ee82e0115159a4::t_5866f45c3aeeaa 49
+hooks/angeling-hook.sh
+  s_ee82e0115159a4::t_3e05821504f5ea 78,101-106
+hooks/angeling-inbox.sh
+  s_ee82e0115159a4::t_6b51068861e926 1-22,24-30,32,42-50,56-62,64-70
+  s_ee82e0115159a4::t_b9080d8f5d8514 23,31,33-41,51-55,63
+docs/Development.md
+  s_ee82e0115159a4::t_7b47ab609c07e0 78-82
+install.sh
+  s_ee82e0115159a4::t_3e05821504f5ea 15,47-48,51,53,81-84,86,88-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e7737a4eafdbf1a8f1c33c281071b81c323d7b7a",
+  "prompts": {},
+  "sessions": {
+    "s_ee82e0115159a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8a17b0af-9ddd-41ea-9e04-18b0475e3027",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
