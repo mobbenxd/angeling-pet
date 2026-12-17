@@ -51,6 +51,7 @@ echo "$INPUT" | $JQ -c --arg now "$(date +%s)" \
   --arg host "${CLAUDE_CODE_HOST_SESSION_ID:-}" --arg app "${__CFBundleIdentifier:-}" \
   --arg term "${TERM_PROGRAM:-}" --arg tty "$TTY_NAME" --arg iterm "${ITERM_SESSION_ID:-}" \
   --arg herdr "${HERDR_PANE_ID:-}" --arg herdrBin "${HERDR_BIN_PATH:-}" --arg herdrSock "${HERDR_SOCKET_PATH:-}" \
+  --arg hcTerm "${HC_TERMINAL_ID:-}" \
   --arg kittyWin "${KITTY_WINDOW_ID:-}" --arg kittyListen "${KITTY_LISTEN_ON:-}" \
   --arg root "${CLAUDE_PROJECT_DIR:-}" \
   --argjson prevobj "$PREV_JSON" '
@@ -84,6 +85,7 @@ echo "$INPUT" | $JQ -c --arg now "$(date +%s)" \
       herdr: (if $herdr != "" then $herdr else $p.herdr end),
       herdrBin: (if $herdrBin != "" then $herdrBin else $p.herdrBin end),
       herdrSock: (if $herdrSock != "" then $herdrSock else $p.herdrSock end),
+      hcTerm: (if $hcTerm != "" then $hcTerm else $p.hcTerm end),
       kittyWin: (if $kittyWin != "" then $kittyWin else $p.kittyWin end),
       kittyListen: (if $kittyListen != "" then $kittyListen else $p.kittyListen end),
       root: (if $root != "" then $root else $p.root end),
