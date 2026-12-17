@@ -1,0 +1,25 @@
+hooks/angeling-hook.sh
+  s_426adec0a037b3::t_914549431b5e08 54,88
+docs/Usage.md
+  s_426adec0a037b3::t_ddc986c0087a30 30
+README.md
+  s_426adec0a037b3::t_ddc986c0087a30 70,153
+src/main.swift
+  s_426adec0a037b3::t_914549431b5e08 253,619-627,707
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a215ffc7e60f1050270982b992c9ebfafa2bb307",
+  "prompts": {},
+  "sessions": {
+    "s_426adec0a037b3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d223b26-f8da-4574-9f0a-6188172d3526",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
