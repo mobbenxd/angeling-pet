@@ -250,6 +250,7 @@ struct SessionState: Decodable {
     let herdr: String?      // herdr pane id (w4S:p1) when the session runs inside herdr
     let herdrBin: String?
     let herdrSock: String?
+    let hcTerm: String?     // herdr-core terminal (t9) when the session runs in the Herdr desktop app
     let kittyWin: String?    // KITTY_WINDOW_ID when the session runs straight in kitty
     let kittyListen: String? // KITTY_LISTEN_ON (set only when kitty.conf has listen_on)
     let root: String?        // CLAUDE_PROJECT_DIR: where the session started, unlike cwd it never moves
@@ -615,6 +616,15 @@ enum Focus {
         let app = s.app ?? ""
         if let host = s.host, host.hasPrefix("local_") {
             openURL("claude://code/continue?session=\(host)&source=desktop_action")
+        } else if let t = s.hcTerm,
+                  let herdr = NSRunningApplication.runningApplications(withBundleIdentifier: herdrAppBundle).first,
+                  let exe = herdr.executableURL {
+            // The Herdr desktop app shows herdr-core terminals; its control socket switches the
+            // window to the space, tab and pane that show this one.
+            DispatchQueue.global().async {
+                output(exe.path, ["do", "agent.focus", "--terminal", t], timeout: 5)
+                DispatchQueue.main.async { herdr.activate(options: []) }
+            }
         } else if let pane = s.herdr {
             // herdr runs the session in a headless server: switch herdr to the pane, then raise
             // the terminal window (kitty, Ghostty, …) that shows a herdr client.
@@ -694,6 +704,7 @@ enum Focus {
     }
 
     static let kittyBundle = "net.kovidgoyal.kitty"
+    static let herdrAppBundle = "dev.herdr.app"
     static let ideSchemes = ["com.microsoft.VSCode": "vscode", "com.todesktop.230313mzl4w4u92": "cursor", "com.exafunction.windsurf": "windsurf"]
 
     /// Root folder of the open IDE window holding `path`, from the lock file Claude's extension keeps

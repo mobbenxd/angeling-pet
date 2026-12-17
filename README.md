@@ -67,7 +67,7 @@ The full guide (in Thai) is in **[docs/](docs/README.md)**.
 - **Click to jump**:
   - Click a row to open that session.
   - Click Angeling to open the latest active session.
-  - Works for the Claude desktop app (via deep link), Terminal and iTerm2 (selects the right tab), kitty (selects the right window), [herdr](https://herdr.dev) (switches to the pane, then raises the terminal showing it), and VS Code, Cursor and Windsurf (focuses the window that holds the session, then its tab in Claude's extension; never opens a new window).
+  - Works for the Claude desktop app (via deep link), Terminal and iTerm2 (selects the right tab), kitty (selects the right window), [herdr](https://herdr.dev) (switches to the pane, then raises the terminal showing it), the Herdr desktop app (shows the session's space, tab and pane), and VS Code, Cursor and Windsurf (focuses the window that holds the session, then its tab in Claude's extension; never opens a new window).
 - **Hide**:
   - Hover Angeling to reveal a button that hides or shows the bubble. A red badge shows the number of active sessions while it is hidden.
   - Hide Angeling itself with ⌥⌘A or from the menu bar icon.
@@ -150,7 +150,7 @@ Claude Code hooks ──► hooks/angeling-hook.sh ──► ~/.claude/angeling-
 - **The hook** runs for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `PermissionRequest`, `Stop`, `StopFailure`, `SubagentStop` and `SessionEnd`. It writes one small JSON file per session, recording:
   - the state, the current activity and the prompt;
   - the task list, read from the Claude desktop task list tool;
-  - where the session lives (desktop session id, terminal app, tty, iTerm session id, kitty window id, or herdr pane id).
+  - where the session lives (desktop session id, terminal app, tty, iTerm session id, kitty window id, herdr pane id, or the Herdr app's terminal id).
   
   Writes are locked per session, so parallel tool calls can't corrupt a file. It takes about 50–80 ms per event.
 - **Messages typed on the pet** go through a second hook, `inbox.sh`, registered for `SessionStart` and `Stop` with `asyncRewake`. It waits in the background of each session for a file in `~/.claude/angeling-pet/inbox/` (the app pokes a named pipe, so nothing polls), then exits with code 2 and the text, which Claude Code hands to Claude, waking the session if it was idle.
