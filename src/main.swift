@@ -2109,47 +2109,92 @@ enum AgyLimits {
     /// with per-model buckets that have no windows and don't count what AGY used, so it is only a fallback.
     static let hosts = ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"]
 
+    /// The quota summary covers only the Claude and GPT models now; the Gemini models' window comes from the model
+    /// list AGY fetches. Both are saved together, the most used of each window counting.
     static func fetch(_ done: @escaping (Bool) -> Void) {
         guard let token = loginToken() else { return done(true) }
-        fetch(token, hosts[...], done)
+        summary(token, hosts[...]) { summary, status in
+            if status == 401 { cachedToken = nil; return done(true) }
+            if status == 429 { return done(false) }
+            geminiWindow(token) { gemini in
+                var rl = summary
+                if let (key, win) = gemini { keep(win, as: key, in: &rl) }
+                UsageLimits.write(rl, to: apiFile)
+                done(true)
+            }
+        }
     }
 
-    /// Asks each host in turn until one answers with windows that can be saved.
-    private static func fetch(_ token: String, _ hosts: ArraySlice<String>, _ done: @escaping (Bool) -> Void) {
-        guard let host = hosts.first, let url = URL(string: "https://\(host)/v1internal:retrieveUserQuotaSummary") else { return done(true) }
+    private static func request(_ host: String, _ method: String, _ token: String) -> URLRequest? {
+        guard let url = URL(string: "https://\(host)/v1internal:\(method)") else { return nil }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.httpBody = Data("{}".utf8)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("antigravity", forHTTPHeaderField: "User-Agent")
+        return req
+    }
+
+    /// Asks each host in turn until one answers with windows; stops early on a 401 or 429, whose status it passes on.
+    private static func summary(_ token: String, _ hosts: ArraySlice<String>, _ done: @escaping ([String: Any], Int) -> Void) {
+        guard let host = hosts.first, let req = request(host, "retrieveUserQuotaSummary", token) else { return done([:], 0) }
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401 { cachedToken = nil; return done(true) }
-            if status == 429 { return done(false) }
-            if status == 200, let data, save(data) { return done(true) }
-            fetch(token, hosts.dropFirst(), done)
+            if status == 401 || status == 429 { return done([:], status) }
+            if status == 200, let data, let rl = windows(data), !rl.isEmpty { return done(rl, status) }
+            summary(token, hosts.dropFirst(), done)
         }.resume()
     }
 
     /// {"groups": [{"displayName": "Claude and GPT models", "buckets": [{"window": "weekly", "remainingFraction": 0.8,
     /// "resetTime": "2026-11-10T09:42:52Z"}, {"window": "5h", …}]}]}. Each group of models has its own windows; the
-    /// most used one counts. A remainingFraction of 0 is left out of the JSON. False when it has no windows.
-    private static func save(_ data: Data) -> Bool {
+    /// most used one counts. A remainingFraction of 0 is left out of the JSON.
+    private static func windows(_ data: Data) -> [String: Any]? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let groups = root["groups"] as? [[String: Any]] else { return false }
+              let groups = root["groups"] as? [[String: Any]] else { return nil }
         var rl: [String: Any] = [:]
         for bucket in groups.flatMap({ $0["buckets"] as? [[String: Any]] ?? [] }) {
             guard let key = ["5h": "five_hour", "weekly": "seven_day"][bucket["window"] as? String ?? ""] else { continue }
-            let used = (1 - ((bucket["remainingFraction"] as? NSNumber)?.doubleValue ?? 0)) * 100
-            if let had = (rl[key] as? [String: Any])?["used_percentage"] as? Double, had >= used { continue }
-            var win: [String: Any] = ["used_percentage": used]
-            // An unused window's reset time just moves along with the clock, so it isn't shown.
-            if used > 0, let s = bucket["resetTime"] as? String, let d = UsageLimits.isoDate(s) { win["resets_at"] = Int(d.timeIntervalSince1970) }
-            rl[key] = win
+            keep(window(bucket), as: key, in: &rl)
         }
-        UsageLimits.write(rl, to: apiFile)
-        return !rl.isEmpty
+        return rl
+    }
+
+    /// {"remainingFraction": 0.93, "resetTime": "2026-12-17T15:45:29Z"} as a saved window.
+    private static func window(_ quota: [String: Any]) -> [String: Any] {
+        let used = (1 - ((quota["remainingFraction"] as? NSNumber)?.doubleValue ?? 0)) * 100
+        var win: [String: Any] = ["used_percentage": used]
+        // An unused window's reset time just moves along with the clock, so it isn't shown.
+        if used > 0, let s = quota["resetTime"] as? String, let d = UsageLimits.isoDate(s) { win["resets_at"] = Int(d.timeIntervalSince1970) }
+        return win
+    }
+
+    /// Keeps the more used of `win` and the window already saved under `key`.
+    private static func keep(_ win: [String: Any], as key: String, in rl: inout [String: Any]) {
+        let used = win["used_percentage"] as? Double ?? 0
+        if let had = (rl[key] as? [String: Any])?["used_percentage"] as? Double, had >= used { return }
+        rl[key] = win
+    }
+
+    /// {"models": {"gemini-3-flash": {"modelProvider": "MODEL_PROVIDER_GOOGLE", "quotaInfo": {"remainingFraction":
+    /// 0.93, "resetTime": "…"}}, …}}: the Gemini models share one quota, which names no window. It starts at first
+    /// use and has so far reset five hours later, so a reset within five hours counts as the 5-hour window and a
+    /// later one as the week's. Nil when no Gemini model has been used.
+    private static func geminiWindow(_ token: String, _ done: @escaping ((String, [String: Any])?) -> Void) {
+        guard let req = request(hosts[0], "fetchAvailableModels", token) else { return done(nil) }
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            guard (resp as? HTTPURLResponse)?.statusCode == 200, let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let models = root["models"] as? [String: [String: Any]] else { return done(nil) }
+            let wins = models.values
+                .filter { $0["modelProvider"] as? String == "MODEL_PROVIDER_GOOGLE" }
+                .compactMap { ($0["quotaInfo"] as? [String: Any]).map(window) }
+            guard let win = wins.max(by: { ($0["used_percentage"] as? Double ?? 0) < ($1["used_percentage"] as? Double ?? 0) }),
+                  win["used_percentage"] as? Double ?? 0 > 0 else { return done(nil) }
+            let reset = (win["resets_at"] as? Int).map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? .distantFuture
+            done((reset.timeIntervalSinceNow <= 5 * 3600 + 600 ? "five_hour" : "seven_day", win))
+        }.resume()
     }
 
     private static var cachedToken: (token: String, expires: Date, stamp: String)?
