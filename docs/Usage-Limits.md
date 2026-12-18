@@ -101,13 +101,18 @@ Codex ไม่ต้องตั้งค่าอะไร Angeling อ่า�
 
 ## ทำงานอย่างไร (AGY)
 
-ทุก 5 นาที Angeling ถาม quota API ที่ `agy` ใช้เอง (`daily-cloudcode-pa.googleapis.com` ถ้าที่นั่นไม่มีตัวเลขจึงลอง `cloudcode-pa.googleapis.com`) สำหรับกลุ่ม "Claude and GPT models" และถามรายชื่อโมเดล (`fetchAvailableModels` ที่ `daily-cloudcode-pa.googleapis.com`) สำหรับโมเดล Gemini แล้วเก็บรวมกันใน `limits-agy.json` ตัวเลขเป็นของกลุ่มที่ใช้ไปมากที่สุด
+Angeling ถาม `agy` เองด้วยคำสั่ง `agy usage --json` ซึ่งเป็นตัวเลขชุดเดียวกับที่ `/usage` ใน `agy` แสดง ทั้งกลุ่ม Gemini และกลุ่ม Claude/GPT แล้วเก็บไว้ใน `limits-agy.json` ตัวเลขเป็นของกลุ่มที่ใช้ไปมากที่สุด เมื่อ Google เปลี่ยน API ของ quota ก็เป็นหน้าที่ของ `agy` ที่จะตามให้ทัน Angeling ไม่ต้องแก้ตาม
 
-- โมเดล Gemini ใช้ quota ร่วมกันก้อนเดียว ซึ่ง API ไม่ได้บอกว่าเป็น limit แบบไหน quota เริ่มนับตอนใช้ครั้งแรกและรีเซ็ตใน 5 ชั่วโมง Angeling จึงนับเป็น limit 5 ชั่วโมงเมื่อรีเซ็ตภายใน 5 ชั่วโมง และนับเป็นรายสัปดาห์เมื่อรีเซ็ตช้ากว่านั้น ส่วน limit รายสัปดาห์ของ Gemini ยังไม่มีให้อ่าน
+- ถามทุก 5 นาทีระหว่างที่เปิด `agy` อยู่ ถ้าไม่ได้เปิดจะถามทุก 15 นาที เพราะแต่ละครั้ง `agy` ต้องเปิด language server ของมันราว 3 วินาที และ Angeling สั่งให้ไม่เขียน log ลงโฟลเดอร์ log ของ `agy`
+- หา `agy` ที่ `~/.local/bin/agy` (ที่ตัวติดตั้งของ AGY วางไว้) แล้วจึงที่ `/opt/homebrew/bin` และ `/usr/local/bin`
+- ถ้ายังไม่เคย login ใน `agy` จะไม่ถาม เพราะ `agy` อาจเปิดเบราว์เซอร์ให้ login ส่วน token ที่หมดอายุแล้ว `agy usage` ต่ออายุเองเหมือนตอนเปิด `agy` ทุกครั้ง
 
-- token อ่านจาก Keychain (service `gemini`, account `antigravity`) ที่ `agy` เก็บไว้ ผ่าน `/usr/bin/security` แค่อ่าน ไม่ต่ออายุให้ ถ้า login ใหม่หรือสลับบัญชีใน `agy` รอบถัดไปจะใช้บัญชีใหม่ทันที token ของ `agy` อยู่ได้ราว 1 ชั่วโมง ถ้าไม่ได้เปิด `agy` นานกว่านั้น ตัวเลขจะค้างค่าล่าสุดไว้จนกว่าจะเปิด `agy` อีกครั้ง และเมื่อเก่ากว่า 30 นาทีจะบอกเวลาของข้อมูลต่อท้ายเหมือนของ Claude
-- **ความเป็นส่วนตัว:** ระหว่างเปิด limit ของ AGY Angeling จะส่ง token นี้ไปที่ `daily-cloudcode-pa.googleapis.com` (และ `cloudcode-pa.googleapis.com` เมื่อต้องลองที่ที่สอง) ทุก 5 นาที ครั้งละสองคำขอ ไม่ส่งไปที่อื่น
-- API นี้ไม่มีเอกสารทางการ จึงอาจเปลี่ยนได้
+**ถ้าไม่มี `agy` หรือถามไม่สำเร็จ** Angeling จะอ่าน quota API เองแทน (`daily-cloudcode-pa.googleapis.com` ถ้าที่นั่นไม่มีตัวเลขจึงลอง `cloudcode-pa.googleapis.com`) แต่ API นี้ตอบคนที่ไม่ใช่ `agy` แค่กลุ่ม "Claude and GPT models" จึงต้องเดา quota ของ Gemini จากรายชื่อโมเดล (`fetchAvailableModels`) ซึ่งไม่ได้บอกว่าเป็น limit แบบไหน: รีเซ็ตภายใน 5 ชั่วโมงนับเป็น limit 5 ชั่วโมง ช้ากว่านั้นนับเป็นรายสัปดาห์ และ limit รายสัปดาห์ของ Gemini อ่านไม่ได้
+
+- ทางนี้อ่าน token จาก Keychain (service `gemini`, account `antigravity`) ที่ `agy` เก็บไว้ ผ่าน `/usr/bin/security` แค่อ่าน ไม่ต่ออายุให้ ถ้า login ใหม่หรือสลับบัญชีใน `agy` รอบถัดไปจะใช้บัญชีใหม่ทันที token ของ `agy` อยู่ได้ราว 1 ชั่วโมง ถ้าไม่ได้เปิด `agy` นานกว่านั้น ตัวเลขจะค้างค่าล่าสุดไว้จนกว่าจะเปิด `agy` อีกครั้ง
+- ตัวเลขที่เก่ากว่า 30 นาทีจะบอกเวลาของข้อมูลต่อท้ายเหมือนของ Claude
+- **ความเป็นส่วนตัว:** ทางหลัก Angeling ไม่ได้ส่ง token เอง `agy` เป็นคนคุยกับ Google ตามปกติของมัน ทางสำรองจะส่ง token ไปที่ `daily-cloudcode-pa.googleapis.com` (และ `cloudcode-pa.googleapis.com` เมื่อต้องลองที่ที่สอง) ทุก 5 นาที ครั้งละสองคำขอ ไม่ส่งไปที่อื่น
+- API ของทางสำรองไม่มีเอกสารทางการ จึงอาจเปลี่ยนได้
 
 ---
 [← สารบัญคู่มือ](README.md)
