@@ -2092,7 +2092,8 @@ enum CodexLimits {
     }
 }
 
-/// AGY's (Antigravity CLI's) 5-hour and weekly limits, from the quota API it uses itself, saved as limits-agy.json.
+/// AGY's (Antigravity CLI's) 5-hour and weekly limits, saved as limits-agy.json. Asked of AGY itself (`agy usage
+/// --json`), so a change in Google's quota API is AGY's to follow; the API read directly is only the fallback.
 /// Its login token is in the Keychain (service "gemini", account "antigravity"); like Claude's, it is only read.
 enum AgyLimits {
     static let apiFile = baseDir.appendingPathComponent("limits-agy.json")
@@ -2109,9 +2110,57 @@ enum AgyLimits {
     /// with per-model buckets that have no windows and don't count what AGY used, so it is only a fallback.
     static let hosts = ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"]
 
-    /// The quota summary covers only the Claude and GPT models now; the Gemini models' window comes from the model
-    /// list AGY fetches. Both are saved together, the most used of each window counting.
+    /// AGY's own answer when it gives one; otherwise the API, read directly.
     static func fetch(_ done: @escaping (Bool) -> Void) {
+        if let rl = fromCLI() {
+            if !rl.isEmpty { UsageLimits.write(rl, to: apiFile) }
+            return done(true)
+        }
+        fetchFromAPI(done)
+    }
+
+    /// Where AGY's installer puts `agy`, then Homebrew's prefixes.
+    static var cli: String? {
+        [home.appendingPathComponent(".local/bin/agy").path, "/opt/homebrew/bin/agy", "/usr/local/bin/agy"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+    private static var lastCLIRun = Date.distantPast
+
+    /// `agy usage --json`, AGY's own reading of its quota: {"command": {"data": {"groups": [{"name": "Gemini Models",
+    /// "buckets": [{"window": "weekly", "remaining_fraction": 0.71, "reset_time": "2026-12-20T04:33:44Z"}, {"window":
+    /// "5h", …}]}, …]}}}. Each group of models has its own windows; the most used one counts. A bucket without
+    /// remaining_fraction is one AGY itself shows as "quota info unavailable", so it is left out.
+    /// Each run starts AGY's language server for a few seconds, so with no `agy` running it runs every 15 minutes
+    /// (an empty result: nothing to write) instead of every 5. `--log-file` keeps the runs out of AGY's own logs.
+    /// Nil when AGY can't answer: not installed, not logged in (it could open a browser to log in), or an error.
+    private static func fromCLI() -> [String: Any]? {
+        guard let cli, hasLogin() else { return nil }
+        let busy = Focus.output("/usr/bin/pgrep", ["-x", "agy"], timeout: 10).map { !$0.isEmpty } ?? true
+        if !busy, -lastCLIRun.timeIntervalSinceNow < 15 * 60, FileManager.default.fileExists(atPath: apiFile.path) { return [:] }
+        guard let out = Focus.output(cli, ["--log-file", "/dev/null", "usage", "--json"], timeout: 60),
+              let root = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
+              let groups = ((root["command"] as? [String: Any])?["data"] as? [String: Any])?["groups"] as? [[String: Any]]
+        else { return nil }
+        var rl: [String: Any] = [:]
+        for bucket in groups.flatMap({ $0["buckets"] as? [[String: Any]] ?? [] }) {
+            guard let key = ["5h": "five_hour", "weekly": "seven_day"][bucket["window"] as? String ?? ""],
+                  let left = bucket["remaining_fraction"] as? NSNumber else { continue }
+            keep(window(["remainingFraction": left, "resetTime": bucket["reset_time"] ?? ""]), as: key, in: &rl)
+        }
+        guard !rl.isEmpty else { return nil }
+        lastCLIRun = Date()
+        return rl
+    }
+
+    /// A saved login, expired or not: `agy usage` renews an expired one itself.
+    private static func hasLogin() -> Bool {
+        FileManager.default.fileExists(atPath: tokenFile.path)
+            || !(Focus.output("/usr/bin/security", ["find-generic-password", "-s", "gemini", "-a", "antigravity"], timeout: 20) ?? "").isEmpty
+    }
+
+    /// The quota summary covers only the Claude and GPT models for a client other than AGY; the Gemini models' window
+    /// comes from the model list AGY fetches. Both are saved together, the most used of each window counting.
+    private static func fetchFromAPI(_ done: @escaping (Bool) -> Void) {
         guard let token = loginToken() else { return done(true) }
         summary(token, hosts[...]) { summary, status in
             if status == 401 { cachedToken = nil; return done(true) }
@@ -5492,7 +5541,7 @@ struct SettingsPane: View {
         switch p {
         case .claude: return "อ่านจาก usage API ของ Claude ทุก 5 นาที (ใช้ login ของ Claude Code และต่ออายุให้เองเมื่อหมดอายุ) และจาก status line ของ Claude Code"
         case .codex: return "อ่านจาก usage API ของ ChatGPT ทุก 5 นาที (ใช้ login ของ Codex) และจาก log session ล่าสุดของ Codex"
-        case .agy: return "อ่านจาก quota API ของ Antigravity ทุก 5 นาที (ใช้ login ของ agy จาก Keychain)"
+        case .agy: return "ถาม agy เอง (agy usage) ทุก 5 นาทีตอนเปิด agy อยู่ ไม่งั้นทุก 15 นาที ถ้าไม่มี agy จะอ่าน quota API ของ Antigravity แทน"
         }
     }
 
