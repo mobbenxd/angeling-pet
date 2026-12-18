@@ -1,0 +1,25 @@
+docs/Usage-Limits.md
+  s_59622531b76a92::t_e5d22aab21f5d7 104,106-108,110-115
+README.md
+  s_59622531b76a92::t_e5d22aab21f5d7 160-161
+src/main.swift
+  s_59622531b76a92::t_e5d22aab21f5d7 5544
+  s_59622531b76a92::t_d30366c9899f94 2095-2096
+  s_59622531b76a92::t_73751c964c38e8 2113,2115-2163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b446895c75532e3996045d553fbf7e3a54294d3e",
+  "prompts": {},
+  "sessions": {
+    "s_59622531b76a92": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b68867e-0f99-49b2-9278-0d582f1fa5c9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "chaipaphat.kae <k.chaipaphat@gmail.com>"
+    }
+  }
+}
